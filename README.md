@@ -31,6 +31,8 @@ layer. All core algorithms are implemented from scratch with the STL only.
 10. [NP-hard components](#10-np-hard-components)
 11. [Search-space reduction](#11-search-space-reduction)
 12. [Score function and weight justification](#12-score-function-and-weight-justification)
+    * [12.1 Where the points are lost](#121-where-the-points-are-lost)
+    * [12.2 Weight sensitivity](#122-weight-sensitivity)
 13. [Experimental methodology](#13-experimental-methodology)
 14. [Results](#14-results)
 15. [Algorithm comparison and scalability](#15-algorithm-comparison-and-scalability)
@@ -60,7 +62,7 @@ include/chronos/   common model graph io routing flow scheduler infra predict re
 src/               one .cpp per module + main.cpp (CLI, micro-benchmarks)
 tools/gen_galaxy.cpp   dataset generator
 tests/             dependency-free test runner + routing/flow/infra/scheduler/replan tests
-scripts/           build.sh, run_experiments.py, plot_results.py
+scripts/           build.sh, run_experiments.py, plot_results.py, score_analysis.py
 docs/FORMAT.md     dataset and output file formats
 data/, results/, docs/figures/   generated data, raw results, figures
 ```
@@ -759,6 +761,85 @@ Score = 100·[0.30 PS + 0.20 RS + 0.18 MS + 0.12 EG + 0.10 SP + 0.10 TE]
 * **Range.** The positive part sums to 1.0 and the negative part to 0.38, so the score lies in
   [−38, 100].
 
+### 12.1 Where the points are lost
+
+A score of 100 needs every positive term at 1 and every penalty at 0. The table shows, for the
+default pipeline (mean over 3 seeds), how many points each term costs: `100·w·(1 − term)` for the
+positive terms and `100·w·term` for the penalties. Reproduce with `python3 scripts/score_analysis.py`.
+
+| term (weight) | small | medium | large | extreme |
+|---|---|---|---|---|
+| population survival (0.30) | −0.01 | −0.01 | −0.03 | −0.11 |
+| resource security (0.20) | −0.02 | −0.01 | −0.02 | −0.13 |
+| mission success (0.18) | −2.51 | −1.90 | −2.11 | −5.44 |
+| **economic growth (0.12)** | **−10.27** | **−9.96** | **−9.91** | **−9.89** |
+| **scientific progress (0.10)** | **−5.09** | **−5.09** | **−5.19** | **−5.45** |
+| territorial expansion (0.10) | −0.15 | −0.03 | −0.02 | −0.83 |
+| mission failures (0.10) | −0.51 | −0.44 | −0.55 | −0.81 |
+| **transport cost (0.08)** | **−6.87** | **−7.83** | **−8.00** | **−7.66** |
+| risk (0.08) | −0.22 | −0.35 | −0.37 | −0.41 |
+| waste (0.05) | −0.03 | −0.04 | −0.03 | −0.02 |
+| **energy (0.04)** | **−3.60** | **−4.00** | **−4.00** | **−3.85** |
+| computational cost (0.03) | −0.07 | −0.23 | −0.69 | −1.59 |
+| **score** | **70.65** | **70.10** | **69.07** | **63.81** |
+
+Four terms account for 26–27 of the 29–31 missing points on small to large, and none of them is a
+shortfall of the planner:
+
+* **Economic growth (≈ −10) and scientific progress (≈ −5)** saturate at +25 % production and
+  +10 % tech. What can be built is limited by the construction budget and the facility options in
+  the data, not by the optimiser: the infrastructure knapsack is solved exactly (DP / B&B, §8.4),
+  and on medium seed 1 an upper bound on what any construction plan can earn from these two terms
+  is 7.5 of their 22 points; the run reaches 6.8.
+* **Transport cost (≈ −7 to −8) and energy (≈ −4)** are measured against the naive baseline of one
+  dedicated round trip per delivered mission on the balanced shortest path. Real plans route
+  priority 4–5 and medicine missions on the safe and emergency profiles (§5.1), which accept longer
+  and more fuel-hungry routes to lower risk and travel time, and add refuelling detours under the
+  fuel constraints. A lower bound on medium seed 1 is 0.645 for transport cost and 0.60 for energy,
+  so at least 7.6 of these 12 points are lost by any feasible plan. On large both terms reach the
+  clamp at 1.0, so there they no longer separate good plans from bad ones; this is a property of the
+  baseline, noted in §16.
+* **The things the planner controls are close to perfect:** survival and resource security lose
+  under 0.05 points on small to large, expansion under 0.2, risk under 0.4 and waste under 0.05.
+
+Adding these bounds up, the attainable score on medium is about 76–78, so the default pipeline is
+within roughly 7 points of what the data and the formula allow. Extreme loses a further 3.5 points
+on mission success, because about 9 % of its missions expire before a planning cycle reaches them
+(§14, §16), and 1.6 points on computational cost, because it uses most of its 900 s budget.
+
+### 12.2 Weight sensitivity
+
+The weights are a design decision, so the conclusions should not hinge on their exact values. Each
+of the 12 weights was multiplied by 0.8 and by 1.2 in turn (24 variants), and every algorithm
+comparison of §15 was re-scored from the stored per-run terms (`scripts/score_analysis.py`, no runs
+repeated):
+
+| comparison | size | best method | lead | best method changes | ranking changes |
+|---|---|---|---|---|---|
+| scheduler (ALNS, greedy, GA, SA) | small | regret + ALNS | 0.49 | 0 / 24 | 5 / 24 |
+| | medium | regret + ALNS | 0.26 | 0 / 24 | 0 / 24 |
+| allocation (MCF, greedy) | small | greedy | 0.52 | 0 / 24 | 0 / 24 |
+| | medium | greedy | 0.05 | 0 / 24 | 0 / 24 |
+| routing (ALT, bidirectional, Dijkstra) | small | ALT | 0.05 | 0 / 24 | 0 / 24 |
+| | medium | ALT | 0.15 | 0 / 24 | 0 / 24 |
+| re-planning (incremental, full) | small | full | 0.42 | 0 / 24 | 0 / 24 |
+| | medium | incremental | 0.05 | 0 / 24 | 0 / 24 |
+| pruning (on, off) | small | off | 0.39 | 0 / 24 | 0 / 24 |
+| | medium | on | 24.33 | 0 / 24 | 0 / 24 |
+| ablation (full hybrid, 4 stages removed) | small | no local search | 0.01 | 5 / 24 | 5 / 24 |
+| | medium | no ALNS | 0.14 | 0 / 24 | 0 / 24 |
+
+* In 11 of 12 comparisons the best method is the same under all 24 weight variants. The one
+  exception, the small ablation, is a tie (lead 0.01, far inside the seed spread), so which variant
+  comes first there is noise, not a weight effect.
+* The only ranking changes outside that tie are among the three scheduler baselines on small,
+  where greedy and GA score the same (70.15); ALNS stays first in every variant.
+* The absolute score moves much more than the rankings: ±20 % on a single weight shifts the
+  default-pipeline score by up to ±6 points (medium: 64.1–76.1), mostly through survival, which is
+  ≈ 1 and therefore scales directly with its weight. This is why scores from differently weighted
+  formulas cannot be compared, while the comparisons between algorithms here hold for any
+  reasonable choice of weights.
+
 ## 13. Experimental methodology
 
 * **Datasets.** `gen_galaxy` produces four sizes: small 100/500/50, medium 1 000/10 000/500,
@@ -951,6 +1032,12 @@ Comparisons worth noting from the table above:
   landmarks affordable on large and extreme graphs, bidirectional search beats ALT per query.
 * **Memory measurement.** Peak memory is the process high-water mark (`getrusage`) and includes
   loading buffers.
+* **Cost baseline of the score.** Transport cost and energy are measured against dedicated round
+  trips on the balanced shortest path. Because safety-weighted profiles and refuelling detours make
+  real routes more expensive than that baseline, both terms sit near 1 and reach the clamp on large
+  (§12.1), where they no longer separate good plans from bad ones. A baseline built from the same
+  route profiles would keep them informative; it was not changed after the experiments, so that the
+  formula was not tuned to the results.
 
 ## 17. Conclusions
 
