@@ -1,29 +1,32 @@
 # TODO
 
-Implementation is complete. What remains is running the experiments and writing up the results,
-plus some optional improvements.
+The implementation, experiments and report are complete. This file lists the ideas that were tried
+and rejected, and the extensions left open. The reasons and measurements are in README §16.
 
-## Required before submission
+## Done
 
-- [ ] Run `scripts/run_experiments.py` (add `--extreme` if the machine allows), then
-      `scripts/plot_results.py`.
-- [ ] Save the hardware description to `results/hardware.txt` (README §13), then run
-      `python3 scripts/fill_readme.py`: it fills every results table and the observed column of §9
-      from the measurements (re-runnable; it only replaces its own marked blocks).
-- [ ] Write the remaining prose placeholders (scalability discussion §15, conclusions §17) from the
-      filled tables.
-- [ ] Commit `docs/figures/*.svg` once they have been generated (they are git-ignored by default).
+- [x] Full experiment run (small, medium, large, extreme × 3 seeds), figures and results tables
+      (`scripts/run_experiments.py`, `scripts/plot_results.py`, `scripts/fill_readme.py`).
+- [x] Score breakdown and weight-sensitivity analysis (README §12, `scripts/score_analysis.py`).
+- [x] Landmark repair restricted to the affected region when a new colony connects (in-place
+      decrease-only repair, `AltIndex::repairEdge`).
+- [x] Refuelling along the best route before the exact fuel-label search (extreme: on-time missions
+      23.4k → 62.9k).
 
-## Possible improvements
+## Tried and rejected
 
-- [x] ~~Exact empty-leg costs through cached one-to-many reverse trees per mission origin~~: tried
-      and rejected. One reverse search out to the farthest of K candidate ships settles more nodes
-      than K point-to-point searches (large: 65.4 -> 64.1).
+- Exact empty-leg costs through cached one-to-many reverse trees per mission origin: one reverse
+  search out to the farthest of K candidate ships settles more nodes than K point-to-point searches
+  (large: 65.4 → 64.1).
+- Multi-threaded route prefetch (8 worker threads): 13× more insertions per cycle on extreme, but
+  the same score (63.61 vs 63.69) with more time and 250 MB more memory. The planner stays
+  single-threaded, which also keeps runs deterministic.
+
+## Open extensions
+
 - [ ] Bidirectional ALT (symmetric potentials), so ALT wins on wormhole-heavy graphs as well.
 - [ ] A multi-commodity flow with shared fleet capacity, instead of solving each resource in turn.
 - [ ] Ships carrying several cargoes at once (pickup-and-delivery with capacity).
-- [x] Landmark rebuild restricted to the affected region when a new colony connects (in-place
-      decrease-only repair, `AltIndex::repairEdge`).
+- [ ] A transport-cost and energy baseline built from the same route profiles as the plans, so
+      those score terms stay informative on large instances (README §16).
 - [ ] Calibrating the ALNS work model per machine (would trade away run-to-run determinism).
-- [ ] Parallel evaluation of insertion candidates. Everything is single-threaded today, which
-      keeps runs deterministic.

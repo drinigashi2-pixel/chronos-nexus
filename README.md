@@ -29,7 +29,7 @@ layer. All core algorithms are implemented from scratch with the STL only.
 8. [Algorithm design, pseudocode and correctness](#8-algorithm-design-pseudocode-and-correctness)
 9. [Complexity analysis](#9-complexity-analysis)
 10. [NP-hard components](#10-np-hard-components)
-11. [Search-space reduction](#11-search-space-reduction)
+11. [Optimization techniques and search-space reduction](#11-optimization-techniques-and-search-space-reduction)
 12. [Score function and weight justification](#12-score-function-and-weight-justification)
     * [12.1 Where the points are lost](#121-where-the-points-are-lost)
     * [12.2 Weight sensitivity](#122-weight-sensitivity)
@@ -682,7 +682,7 @@ the observed column must be filled from the measurements, never from the theoret
 The polynomial components are solved exactly: shortest paths (Dijkstra, bidirectional, ALT A\*),
 min-cost flow on the reduced network, and prediction.
 
-## 11. Search-space reduction
+## 11. Optimization techniques and search-space reduction
 
 | technique | where | counter |
 |---|---|---|
@@ -695,6 +695,10 @@ min-cost flow on the reduced network, and prediction.
 | reduced flow network (K sources per deficit, paths from the search tree) | allocator | `candidates_evaluated` |
 | dominance pruning + LP-hull in MCKP | infra | — |
 | incremental re-planning | replanner | replanning log |
+| refuelling along the best route before the exact fuel-label search | scheduler fuel legs | `refuel_along_route` (DIAG) |
+| lazy per-mission candidate lists, built on first use | scheduler, greedy regimes (large, extreme) | `candidates_evaluated` |
+| flat arrays and open-addressing hash index (`FlatIndex`) instead of node-based maps | routing, cache | — |
+| deterministic work cap per stage (counted states, not wall-clock) | all stages | `states_explored` |
 
 **Definitions used in `stats.json`.**
 
