@@ -1,6 +1,3 @@
-// replan.cpp - event application and Dependency-Guided Incremental ALNS.
-// Invalid-set lookup: O(index entries of the touched edges/ship/planet).
-// Incremental repair: O(|N| * K * P * L) per ALNS iteration where N = invalid set + Shaw neighbours.
 #include "chronos/replan.hpp"
 
 #include <unordered_set>
@@ -9,7 +6,6 @@ namespace chronos {
 
 const char* replanModeName(ReplanMode m) { return m == ReplanMode::Full ? "full" : "incremental"; }
 
-// ------------------------------------------------------------------ dependency index
 void DependencyIndex::clear() {
   edge_.clear();
   ship_.clear();
@@ -160,7 +156,6 @@ std::vector<int> bruteForceInvalidSet(const World& w, const Event& ev) {
   return out;
 }
 
-// ------------------------------------------------------------------ helpers
 std::vector<int> materializeShipment(World& w, const Shipment& sh, double now, double chunkCap) {
   std::vector<int> ids;
   if (sh.amount <= 0) return ids;
@@ -204,7 +199,7 @@ bool assignParetoPath(World& w, Router& r, int m, double z) {
   double bestT = INF;
   for (const auto& p : front) {
     double fail = 1.0 - p.reliability * (1.0 - p.risk);
-    if (fail > 1.5 * minFail + 1e-9) continue;  // safe enough
+    if (fail > 1.5 * minFail + 1e-9) continue;
     double t = p.timeMean + z * std::sqrt(p.timeVar);
     if (t < bestT) { bestT = t; best = &p; }
   }
@@ -213,7 +208,6 @@ bool assignParetoPath(World& w, Router& r, int m, double z) {
   return true;
 }
 
-// ------------------------------------------------------------------ replanner
 Replanner::Replanner(World& w, Router& r, Scheduler& s, ResourceAllocator& a, Predictor& p, DependencyIndex& d)
     : w_(w), router_(r), sched_(s), alloc_(a), pred_(p), dep_(d) {}
 
@@ -370,7 +364,6 @@ std::vector<int> Replanner::applyEvent(const Event& ev, double now, std::vector<
         np.capacity[k] = std::max(500.0, 40.0 * np.consumption[k]);
         np.stock[k] = 5.0 * np.consumption[k];
       }
-      // nearest existing planets (brute force O(P), one event)
       std::vector<std::pair<double, int>> near;
       for (int v = 0; v < w_.numPlanets(); ++v) {
         const Planet& P = w_.planets[v];
@@ -403,7 +396,6 @@ std::vector<int> Replanner::applyEvent(const Event& ev, double now, std::vector<
           changedEdges.push_back(e);
         }
       }
-      // infrastructure options for the new colony (farm + energy plant, two levels each)
       for (int t : {static_cast<int>(FacilityType::Farm), static_cast<int>(FacilityType::EnergyPlant)})
         for (int lvl = 1; lvl <= 2; ++lvl) {
           FacilityOption f;
@@ -477,7 +469,6 @@ ReplanRecord Replanner::handle(const Event& ev, double now, std::vector<Event>& 
   sched_.setNow(now);
   w_.now = now;
   rec.costBefore = sched_.total();
-  // snapshot of current assignments (for the "unchanged" statistic)
   std::vector<std::pair<int, int>> before;
   for (int m : sched_.activeMissions()) before.push_back({m, sched_.solution().shipOf[m]});
 
@@ -486,9 +477,8 @@ ReplanRecord Replanner::handle(const Event& ev, double now, std::vector<Event>& 
   std::vector<int> created = applyEvent(ev, now, followUps, changedPlanets, changedEdges);
   if (!changedEdges.empty()) sched_.invalidateFuelCache();
 
-  Deadline box = Deadline::inMs(3.0 * boxMs_).earlier(hard);  // guard; the work cap below decides
+  Deadline box = Deadline::inMs(3.0 * boxMs_).earlier(hard);
   sched_.setWorkCap((mode_ == ReplanMode::Full ? 10.0 : 1.0) * boxMs_ * WORK_UNITS_PER_MS);
-  // flow repair (warm start) and reconciliation of proactive missions
   std::vector<int> cancelled;
   if (!changedPlanets.empty() || !changedEdges.empty()) {
     auto rr = alloc_.repair(changedEdges, changedPlanets, now, box);
@@ -532,7 +522,6 @@ ReplanRecord Replanner::handle(const Event& ev, double now, std::vector<Event>& 
     if (s >= 0) touched.insert(s);
   }
   if (mode_ == ReplanMode::Full) {
-    // baseline: discard everything and re-solve from scratch
     std::vector<int> all = sched_.activeMissions();
     for (int m : all) {
       int s = sched_.solution().shipOf[m];
@@ -576,7 +565,6 @@ ReplanRecord Replanner::handle(const Event& ev, double now, std::vector<Event>& 
       lastRemoved_.clear();
     }
   }
-  // ships whose plans may have changed
   for (int m : lastRemoved_) {
     int s = sched_.isActive(m) ? sched_.solution().shipOf[m] : -1;
     if (s >= 0) touched.insert(s);
@@ -611,4 +599,4 @@ ReplanRecord Replanner::handle(const Event& ev, double now, std::vector<Event>& 
   return rec;
 }
 
-}  // namespace chronos
+}

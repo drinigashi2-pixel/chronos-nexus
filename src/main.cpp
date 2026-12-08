@@ -1,6 +1,3 @@
-// main.cpp - CLI entry point: full simulation or algorithm micro-benchmarks.
-//   chronos --dataset <dir> --out <dir> --time-ms N --mem-mb N --seed N [options]
-//   chronos --dataset <dir> --out <dir> --bench routing|flow|gap|infra [--bench-n N]
 #include <cstdio>
 #include <cstring>
 #include <sstream>
@@ -77,7 +74,6 @@ Cli parse(int argc, char** argv) {
   return c;
 }
 
-// ---------------------------------------------------------------- benchmarks
 std::string benchRouting(World& w, int n, uint64_t seed) {
   Rng rng(seed);
   std::ostringstream o;
@@ -165,7 +161,7 @@ std::string benchGap(const World& w0, int n, uint64_t seed) {
   Router router(w.graph);
   bool first = true;
   for (int inst = 0; inst < n; ++inst) {
-    int k = 6 + rng.uniformInt(5);  // 6..10 missions
+    int k = 6 + rng.uniformInt(5);
     std::vector<int> pick;
     for (int i = 0; i < k; ++i) pick.push_back(inputs[rng.uniformInt(static_cast<int>(inputs.size()))]);
     std::sort(pick.begin(), pick.end());
@@ -176,7 +172,6 @@ std::string benchGap(const World& w0, int n, uint64_t seed) {
       w.missions[m].status = MissionStatus::Pending;
       w.missions[m].release = 0;
     }
-    // 3 ships closest to the first mission's origin that can carry its cargo type
     std::vector<std::pair<double, int>> sd;
     const Planet& o0 = w.planets[w.missions[pick[0]].origin];
     for (size_t s = 0; s < w.ships.size(); ++s) {
@@ -267,7 +262,7 @@ std::string benchInfra(World& w, int n, uint64_t seed) {
   return o.str();
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   Cli cli = parse(argc, argv);

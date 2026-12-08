@@ -1,10 +1,3 @@
-// predict.hpp - proactive shortage / overflow prediction.
-//
-// For each (planet, resource): time-to-shortage = (stock - reserve) / net daily loss,
-// time-to-overflow = (capacity - stock) / net daily gain. Entries live in a min-heap
-// with version stamps (lazy deletion): rebuild O(P R log(P R)); update of one planet
-// O(R log n); query of the k entries inside a horizon O(k log n).
-// Delivery deadline = shortage time - lead time, lead = route time + z*sigma + margin.
 #pragma once
 #include <queue>
 #include <vector>
@@ -19,7 +12,7 @@ struct ShortagePrediction {
   double stock = 0, netRatePerDay = 0;
   double timeToShortageH = INF, timeToOverflowH = INF;
   double leadTimeH = 0, deliveryDeadlineH = INF;
-  double need = 0;  // units to cover coverDays beyond the shortage point
+  double need = 0;
 };
 
 class Predictor {
@@ -32,9 +25,8 @@ class Predictor {
   void update(NodeId planet, double now);
   void setLeadTime(NodeId planet, double hours);
   double leadTime(NodeId planet) const;
-  double timeToShortageH(NodeId p, int r) const;  // absolute hours (INF = never)
+  double timeToShortageH(NodeId p, int r) const;
   double timeToOverflowH(NodeId p, int r) const;
-  // All predicted shortages with time-to-shortage <= now + horizonH, earliest first.
   std::vector<ShortagePrediction> upcoming(double now, double horizonH);
   size_t heapSize() const { return heap_.size(); }
 
@@ -53,4 +45,4 @@ class Predictor {
   std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> heap_;
 };
 
-}  // namespace chronos
+}

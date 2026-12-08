@@ -1,24 +1,3 @@
-// score.hpp - civilization score. Every term is normalized to [0,1]. O(1).
-//
-// Score = 100*[0.30 PS + 0.20 RS + 0.18 MS + 0.12 EG + 0.10 SP + 0.10 TE]
-//       - 100*[0.10 MF + 0.08 TC + 0.08 RK + 0.05 WS + 0.04 EN + 0.03 CC]
-//
-//  PS PopulationSurvival   = surviving population / exposed population (initial + added).
-//                            Population on planets in critical (Food/Water/Medicine) shortage
-//                            longer than the grace period loses 2% per day (counted as lost).
-//  RS ResourceSecurity     = 1 - sum(importance * shortage unit-days) / sum(importance * demand unit-days)
-//  MS MissionSuccess       = sum(w * on-time delivered fraction) / sum(w), w = priority*importance,
-//                            over missions that reached a terminal state or whose deadline passed.
-//  EG EconomicGrowth       = clamp((V_end - V_start) / (0.25 V_start)), V = importance-weighted production
-//  SP ScientificProgress   = clamp(delta(sum tech*strategic) / (0.10 * sum tech*strategic at start))
-//  TE TerritorialExpansion = established colonies (alive, no critical shortage at end) / colonies
-//  MF MissionFailures      = sum(w over failed/expired) / sum(w)
-//  TC TransportCost        = clamp(actual transport cost / naive baseline cost); naive = dedicated
-//                            round trip per delivered mission on the Balanced shortest path
-//  RK Risk                 = mean expected failure probability of executed missions
-//  WS Waste                = sum(importance * wasted units) / sum(importance * produced units)
-//  EN Energy               = clamp(fuel consumed / naive baseline fuel)
-//  CC ComputationalCost    = 0.5 * clamp(time / time budget) + 0.5 * clamp(peak memory / memory budget)
 #pragma once
 #include <string>
 
@@ -49,4 +28,4 @@ struct ScoreBreakdown {
 ScoreBreakdown computeScore(const ScoreInputs& in);
 std::string scoreToJson(const ScoreBreakdown& s);
 
-}  // namespace chronos
+}

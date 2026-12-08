@@ -1,5 +1,3 @@
-// test_routing.cpp - ALT A* / bidirectional == Dijkstra (also after dynamic edge changes),
-// fuel-constrained labels, Pareto labels and targeted cache invalidation.
 #include "chronos/routing.hpp"
 #include "chronos/scheduler.hpp"
 
@@ -9,7 +7,6 @@
 using namespace chronos;
 
 namespace {
-// Compare the three exact algorithms on random pairs for every profile.
 int compareAll(Router& r, const World& w, Rng& rng, int pairs) {
   int mismatches = 0;
   for (int p = 0; p < NUM_PROFILES; ++p) {
@@ -36,10 +33,10 @@ void mutate(World& w, Router& r, EdgeId e, int kind, Rng& rng) {
   if (kind == 0) w.graph.setRisk(e, static_cast<float>(std::min(0.9, w.graph.risk(e) + rng.uniform(0.1, 0.5))));
   else if (kind == 1) w.graph.setAvailable(e, false);
   else if (kind == 2) w.graph.setAvailable(e, true);
-  else w.graph.setRisk(e, static_cast<float>(w.graph.risk(e) * 0.2));  // decrease
+  else w.graph.setRisk(e, static_cast<float>(w.graph.risk(e) * 0.2));
   r.onEdgeChanged(e, old);
 }
-}  // namespace
+}
 
 TEST(routing_alt_equals_dijkstra_random_graphs) {
   for (uint64_t seed = 1; seed <= 4; ++seed) {
@@ -60,7 +57,6 @@ TEST(routing_alt_exact_after_edge_increases) {
   for (int p = 0; p < NUM_PROFILES; ++p) r.ensureAlt(p);
   Rng rng(3);
   for (int k = 0; k < 120; ++k) mutate(w, r, rng.uniformInt(w.graph.numEdges()), rng.uniformInt(2), rng);
-  // increases never make the stored landmark distances inadmissible: no rebuild needed
   for (int p = 0; p < NUM_PROFILES; ++p) CHECK(!r.alt().stale(p));
   CHECK(compareAll(r, w, rng, 40) == 0);
 }
@@ -71,11 +67,9 @@ TEST(routing_alt_exact_after_decreases_and_new_edges) {
   r.alt().setLandmarkCount(8);
   for (int p = 0; p < NUM_PROFILES; ++p) r.ensureAlt(p);
   Rng rng(5);
-  // decreases accumulate an admissible slack; restores of edges usable at build time keep tables valid
   for (int k = 0; k < 40; ++k) mutate(w, r, rng.uniformInt(w.graph.numEdges()), 1, rng);
   for (int k = 0; k < 40; ++k) mutate(w, r, rng.uniformInt(w.graph.numEdges()), 2 + rng.uniformInt(2), rng);
   CHECK(compareAll(r, w, rng, 30) == 0);
-  // a brand-new edge is repaired in place: tables stay valid (no stale fallback, no rebuild)
   EdgeAttr a = w.graph.attr(0);
   a.from = 3;
   a.to = 150;
@@ -96,7 +90,6 @@ TEST(routing_alt_exact_after_decreases_and_new_edges) {
 
 TEST(routing_alt_repair_new_node_and_reopened_edges) {
   World w = testing::makeWorld(220, 1000, 13);
-  // close some edges before the tables are built: reopening them used to make the tables stale
   std::vector<EdgeId> closed;
   for (EdgeId e = 0; e < w.graph.numEdges(); e += 37) {
     w.graph.setAvailable(e, false);
@@ -114,7 +107,6 @@ TEST(routing_alt_repair_new_node_and_reopened_edges) {
   }
   for (int p = 0; p < NUM_PROFILES; ++p) CHECK(!r.alt().stale(p));
   CHECK(compareAll(r, w, rng, 30) == 0);
-  // new colony: a node with short two-way links to three existing nodes (a shortcut hub)
   NodeId v = w.graph.addNode();
   r.onNodeAdded();
   for (NodeId u : {5, 60, 140})
@@ -156,7 +148,7 @@ TEST(routing_cache_exact_after_decreases_and_new_edges) {
     int bad = 0;
     for (auto [s, t] : q)
       for (int p = 0; p < NUM_PROFILES; ++p) {
-        Path c = r.route(s, t, p);  // copy: possibly from the cache
+        Path c = r.route(s, t, p);
         Path d = r.dijkstra(s, t, p);
         if (c.found != d.found || (d.found && std::fabs(c.cost - d.cost) > 1e-6 * std::max(1.0, d.cost))) ++bad;
       }
@@ -164,12 +156,12 @@ TEST(routing_cache_exact_after_decreases_and_new_edges) {
   };
   warm();
   size_t before = r.cache().size();
-  for (int k = 0; k < 30; ++k) mutate(w, r, rng.uniformInt(w.graph.numEdges()), 3, rng);  // decreases
+  for (int k = 0; k < 30; ++k) mutate(w, r, rng.uniformInt(w.graph.numEdges()), 3, rng);
   CHECK(r.cache().size() > 0);
   CHECK(r.cache().size() <= before);
   CHECK(check() == 0);
   warm();
-  for (int k = 0; k < 10; ++k) {  // new shortcut edges
+  for (int k = 0; k < 10; ++k) {
     EdgeAttr a = w.graph.attr(0);
     a.from = rng.uniformInt(w.numPlanets());
     a.to = rng.uniformInt(w.numPlanets());
@@ -216,7 +208,6 @@ TEST(routing_fuel_constrained_labels) {
     if (!p.found) continue;
     ++found;
     CHECK(p.cost + 1e-9 >= free.cost);
-    // simulate the fuel tank along the path with the returned refuel stops
     double fuel = cap;
     size_t ri = 0;
     NodeId v = s;
@@ -254,7 +245,6 @@ TEST(routing_pareto_front_valid) {
       CHECK(!p.edges.empty() && w.graph.from(p.edges.front()) == s && w.graph.to(p.edges.back()) == t);
       CHECK(pathUsable(w.graph, p.edges, 0.0));
     }
-    // keys used by the label search: time = sum(mean + 2 sigma), risk = sum(risk - ln rel)
     std::vector<std::pair<double, double>> keys;
     for (const auto& p : front) {
       double tt = 0, rk = 0;
@@ -264,7 +254,6 @@ TEST(routing_pareto_front_valid) {
       }
       keys.push_back({tt, rk});
     }
-    // no member of the returned front is dominated by another member
     for (size_t i = 0; i < keys.size(); ++i)
       for (size_t j = 0; j < keys.size(); ++j)
         if (i != j) CHECK(!(keys[i].first < keys[j].first - 1e-9 && keys[i].second < keys[j].second - 1e-9));
@@ -297,8 +286,6 @@ TEST(routing_cache_targeted_invalidation) {
 }
 
 TEST(flat_index_matches_unordered_map) {
-  // FlatIndex (open addressing, backward-shift deletion) against std::unordered_map under random
-  // put/overwrite/erase/find, with many collisions (small key range) and table growth
   FlatIndex fi;
   std::unordered_map<uint64_t, int32_t> ref;
   Rng rng(99);
@@ -338,8 +325,6 @@ TEST(flat_index_matches_unordered_map) {
 }
 
 TEST(scheduler_refuel_along_route_feasible) {
-  // every leg the refuel-along-route shortcut returns must be drivable with the stated stops, use
-  // only refuel nodes, follow the best route, and cost it plus the refuel fees
   World w = testing::makeWorld(150, 600, 41, true);
   for (int v = 0; v < w.numPlanets(); ++v) w.planets[v].stock[static_cast<int>(Resource::Fuel)] = v % 3 ? 0.0 : 100.0;
   Router r(w.graph);

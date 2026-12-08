@@ -63,11 +63,15 @@ src/               one .cpp per module + main.cpp (CLI, micro-benchmarks)
 tools/gen_galaxy.cpp   dataset generator
 tests/             dependency-free test runner + routing/flow/infra/scheduler/replan tests
 scripts/           build.sh, run_experiments.py, plot_results.py, score_analysis.py
+docs/CODE.md       code documentation: every file, class, function and non-obvious line
 docs/FORMAT.md     dataset and output file formats
 data/, results/, docs/figures/   generated data, raw results, figures
 ```
 
 CMake targets: library `chronos_core`, executables `chronos`, `gen_galaxy` and `run_tests`.
+
+The source files carry no comments; their documentation is in [`docs/CODE.md`](docs/CODE.md), with
+line numbers that match the current sources.
 
 ## 3. Formal problem definition
 

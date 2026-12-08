@@ -1,4 +1,3 @@
-// test_util.hpp - minimal dependency-free test framework + world builders shared by the tests.
 #pragma once
 #include <cmath>
 #include <cstdio>
@@ -30,7 +29,7 @@ struct Registrar {
   Registrar(const char* n, std::function<void()> f) { registry().push_back({n, std::move(f)}); }
 };
 
-}  // namespace testing
+}
 
 #define TEST_CAT2(a, b) a##b
 #define TEST_CAT(a, b) TEST_CAT2(a, b)
@@ -61,10 +60,6 @@ struct Registrar {
 
 namespace testing {
 
-// Random strongly connected graph world: a bidirectional ring guarantees connectivity, plus
-// random extra directed edges. `metric` makes all edge metrics proportional to the distance
-// (time = dist, fuel = 0.5 dist, risk 0, reliability 1) so that cost/time obey the triangle
-// inequality; `zeroWeights` makes ~10% of the extra edges free.
 inline chronos::World makeWorld(int n, int extraEdges, uint64_t seed, bool metric = false, bool zeroWeights = false) {
   using namespace chronos;
   World w;
@@ -86,7 +81,7 @@ inline chronos::World makeWorld(int n, int extraEdges, uint64_t seed, bool metri
       p.capacity[r] = 60 * std::max(p.production[r], p.consumption[r]);
       p.stock[r] = p.consumption[r] * rng.uniform(3, 25);
     }
-    p.stock[static_cast<int>(Resource::Fuel)] = 500;  // every planet can refuel
+    p.stock[static_cast<int>(Resource::Fuel)] = 500;
     w.planets.push_back(p);
     w.planetIdx[i] = i;
   }
@@ -168,7 +163,7 @@ inline void addMissions(chronos::World& w, int count, uint64_t seed, int maxPrio
     m.origin = rng.uniformInt(w.numPlanets());
     m.dest = rng.uniformInt(w.numPlanets());
     if (m.dest == m.origin) m.dest = (m.origin + 1) % w.numPlanets();
-    m.resource = rng.uniformInt(4);  // Food..Fuel (no medical capability needed)
+    m.resource = rng.uniformInt(4);
     m.amount = std::round(rng.uniform(20, 200));
     m.release = 0;
     m.deadline = rng.uniform(100, 600);
@@ -178,4 +173,4 @@ inline void addMissions(chronos::World& w, int count, uint64_t seed, int maxPrio
   }
 }
 
-}  // namespace testing
+}

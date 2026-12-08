@@ -1,8 +1,3 @@
-// gen_galaxy.cpp - deterministic dataset generator.
-//   gen_galaxy <small|medium|large|extreme> <out_dir> [seed]
-// Connectivity is guaranteed by a geometric spanning tree (each node linked both ways to the
-// nearest previously placed node), then random extra edges to k-nearest neighbours (+2% wormholes).
-// Events are sorted by time and contain all 12 event types. O(P log P + R) time.
 #include <cstdio>
 #include <string>
 #include <unordered_set>
@@ -36,7 +31,7 @@ struct GP {
   double prod[NUM_RESOURCES], cons[NUM_RESOURCES], cap[NUM_RESOURCES], stock[NUM_RESOURCES];
 };
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   if (argc < 3) {
@@ -56,7 +51,6 @@ int main(int argc, char** argv) {
   const int S = std::max(20, sz.missions);
   const double side = std::sqrt(static_cast<double>(P)) * 20.0;
 
-  // ------------------------------------------------------------ planets
   std::vector<GP> pl(P);
   for (int i = 0; i < P; ++i) {
     GP& p = pl[i];
@@ -99,7 +93,6 @@ int main(int argc, char** argv) {
     std::fclose(f);
   }
 
-  // ------------------------------------------------------------ routes
   std::vector<double> xs(P), ys(P);
   std::vector<int> ids(P);
   for (int i = 0; i < P; ++i) { xs[i] = pl[i].x; ys[i] = pl[i].y; ids[i] = i; }
@@ -113,7 +106,6 @@ int main(int argc, char** argv) {
   rows.reserve(sz.routes);
   std::unordered_set<uint64_t> used;
   auto key = [](int a, int b) { return (static_cast<uint64_t>(a) << 32) | static_cast<uint32_t>(b); };
-  // spanning tree: random insertion order, connect to nearest placed node
   std::vector<int> order(P);
   for (int i = 0; i < P; ++i) order[i] = i;
   for (int i = P - 1; i > 0; --i) std::swap(order[i], order[rng.uniformInt(i + 1)]);
@@ -178,7 +170,6 @@ int main(int argc, char** argv) {
     std::fclose(f);
   }
 
-  // ------------------------------------------------------------ spacecraft
   {
     FILE* f = std::fopen((out + "/spacecraft.csv").c_str(), "w");
     std::fprintf(f, "id,location,cargo_capacity,fuel_capacity,fuel,speed,available_at,reliability,operating_cost,"
@@ -197,7 +188,6 @@ int main(int argc, char** argv) {
     std::fclose(f);
   }
 
-  // ------------------------------------------------------------ missions
   {
     FILE* f = std::fopen((out + "/missions.csv").c_str(), "w");
     std::fprintf(f, "id,origin,destination,resource,amount,release,deadline,priority,importance,required_caps\n");
@@ -233,7 +223,6 @@ int main(int argc, char** argv) {
     std::fclose(f);
   }
 
-  // ------------------------------------------------------------ infrastructure
   double totalCost = 0;
   {
     FILE* f = std::fopen((out + "/infrastructure.csv").c_str(), "w");
@@ -275,7 +264,6 @@ int main(int argc, char** argv) {
     std::fclose(f);
   }
 
-  // ------------------------------------------------------------ events (all 12 types, sorted)
   {
     struct Ev {
       double t;
@@ -291,36 +279,36 @@ int main(int argc, char** argv) {
     for (int t : types) {
       Ev e{rng.uniform(0, DAYS * 24.0 * 0.9), t, -1, 0, 0, 0, 0, 0};
       switch (t) {
-        case 0:  // wormhole collapse
+        case 0:
           e.target = wormRows.empty() ? rng.uniformInt(R) : wormRows[rng.uniformInt(static_cast<int>(wormRows.size()))];
           e.sev = 1.0;
           break;
-        case 1:  // route unavailable
+        case 1:
           e.target = rng.uniformInt(R);
           e.sev = 0.7;
           e.a = rng.uniform() < 0.3 ? 0.0 : rng.uniform(12, 72);
           break;
-        case 2:  // pirate blockade
+        case 2:
           e.target = rng.uniformInt(R);
           e.sev = rng.uniform(0.2, 0.5);
           e.a = rng.uniform(12, 48);
           break;
-        case 3:  // ship destroyed
+        case 3:
           e.target = rng.uniformInt(S);
           e.sev = 1.0;
           break;
-        case 4:  // emergency medical
+        case 4:
           e.target = rng.uniformInt(P);
           e.sev = 0.9;
           e.a = rng.uniform(50, 300);
           e.b = rng.uniform(24, 72);
           break;
-        case 5:  // production drop 60%
+        case 5:
           e.target = rng.uniformInt(P);
           e.sev = 0.6;
           e.b = rng.uniform() < 0.3 ? -1 : rng.uniformInt(NUM_RESOURCES);
           break;
-        case 6: {  // new colony near an existing planet
+        case 6: {
           int base = rng.uniformInt(P);
           e.sev = 0.5;
           e.a = pl[base].x + rng.uniform(-15, 15);
@@ -329,17 +317,17 @@ int main(int argc, char** argv) {
           e.d = rng.uniform(2000, 20000);
           break;
         }
-        case 7:  // population surge
+        case 7:
           e.target = rng.uniformInt(P);
           e.sev = rng.uniform(0.2, 0.8);
           break;
-        case 8:  // resource temporarily unavailable
+        case 8:
           e.target = rng.uniform() < 0.1 ? -1 : rng.uniformInt(P);
           e.sev = 0.5;
           e.a = rng.uniformInt(NUM_RESOURCES);
           e.b = rng.uniform(24, 96);
           break;
-        case 9: {  // new high-priority mission
+        case 9: {
           int r = rng.uniformInt(NUM_RESOURCES);
           int o = rng.uniformInt(P);
           for (int k = 0; k < 50; ++k) {
@@ -356,11 +344,11 @@ int main(int argc, char** argv) {
           e.d = rng.uniform(24, 96);
           break;
         }
-        case 10:  // route more dangerous
+        case 10:
           e.target = rng.uniformInt(R);
           e.sev = rng.uniform(0.2, 0.5);
           break;
-        default:  // ship mechanical failure
+        default:
           e.target = rng.uniformInt(S);
           e.sev = 0.5;
           e.a = rng.uniform(6, 48);

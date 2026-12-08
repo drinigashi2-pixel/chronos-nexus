@@ -1,5 +1,3 @@
-// routing.cpp - Dijkstra, bidirectional Dijkstra, ALT A*, fuel-constrained labels,
-// bounded epsilon-dominance Pareto labels, route cache. See routing.hpp for complexities.
 #include <cstdlib>
 #include "chronos/routing.hpp"
 
@@ -10,8 +8,6 @@
 namespace chronos {
 
 namespace {
-// Weights chosen so each term has a comparable magnitude on generated data
-// (dist ~10-100, fuel ~10-80, time ~5-60 h, risk 0-0.3): see README "Route cost".
 const CostProfile PROFILES[NUM_PROFILES] = {
     {0.40, 0.30, 0.30, 40.0, 1.0, 1.0, "balanced"},
     {0.05, 0.05, 1.00, 60.0, 2.0, 2.0, "emergency"},
@@ -21,7 +17,7 @@ const CostProfile PROFILES[NUM_PROFILES] = {
 };
 using QItem = std::pair<double, int>;
 using MinHeap = std::priority_queue<QItem, std::vector<QItem>, std::greater<QItem>>;
-}  // namespace
+}
 
 const CostProfile& costProfile(int p) { return PROFILES[(p >= 0 && p < NUM_PROFILES) ? p : 0]; }
 
@@ -77,7 +73,6 @@ bool pathUsable(const DynamicGraph& g, const std::vector<EdgeId>& edges, double 
   return true;
 }
 
-// ------------------------------------------------------------------ workspace
 void SearchWorkspace::ensure(int n) {
   if (static_cast<int>(dist_.size()) >= n) return;
   dist_.resize(n, INF);
@@ -97,7 +92,6 @@ size_t SearchWorkspace::memoryBytes() const {
   return dist_.size() * (sizeof(double) + sizeof(EdgeId) + sizeof(uint32_t) + 1);
 }
 
-// ------------------------------------------------------------------ ALT
 void AltIndex::build(const DynamicGraph& g, int profile, SearchWorkspace& ws) {
   (void)ws;
   Table& T = t_[profile];
@@ -113,7 +107,6 @@ void AltIndex::build(const DynamicGraph& g, int profile, SearchWorkspace& ws) {
   T.rev.assign(static_cast<size_t>(n) * T.L, std::numeric_limits<float>::infinity());
   std::vector<double> d(n), minD(n, INF);
   std::vector<char> chosen(n, 0);
-  // Dijkstra over forward or reverse adjacency; O((V+E) log V).
   auto full = [&](NodeId s, bool reverse) {
     std::fill(d.begin(), d.end(), INF);
     MinHeap pq;
@@ -140,7 +133,6 @@ void AltIndex::build(const DynamicGraph& g, int profile, SearchWorkspace& ws) {
     counters().nodesExplored += settled;
     counters().statesExplored += settled;
   };
-  // Farthest-point selection: start from the node farthest from vertex 0.
   full(0, false);
   NodeId cur = 0;
   double far = -1;
@@ -156,7 +148,6 @@ void AltIndex::build(const DynamicGraph& g, int profile, SearchWorkspace& ws) {
     }
     full(cur, true);
     for (int v = 0; v < n; ++v) T.rev[static_cast<size_t>(v) * T.L + l] = static_cast<float>(d[v]);
-    // next landmark: maximise distance to the chosen set (unreached components first)
     NodeId best = -1;
     double bestD = -1;
     for (int v = 0; v < n; ++v) {
@@ -180,7 +171,6 @@ double AltIndex::lowerBound(int profile, NodeId v, NodeId t) const {
   if (!T.built || T.stale || v == t) return 0;
   if (static_cast<size_t>(v) >= T.n || static_cast<size_t>(t) >= T.n) return 0;
   const int L = T.L;
-  // stride of stored rows is the L used at allocation time (T.fwd.size()/T.n)
   const size_t stride = T.n ? T.fwd.size() / T.n : 0;
   const float* fv = &T.fwd[static_cast<size_t>(v) * stride];
   const float* ft = &T.fwd[static_cast<size_t>(t) * stride];
@@ -190,7 +180,6 @@ double AltIndex::lowerBound(int profile, NodeId v, NodeId t) const {
   for (int l = 0; l < L; ++l) {
     double a = ft[l], b = fv[l];
     if (std::isfinite(a) && std::isfinite(b)) {
-      // float storage error guard: |err| <= 2^-24 (a+b); subtract 4x that
       double h = (a - b) - (a + b) * 2.4e-7;
       if (h > best) best = h;
     }
@@ -250,9 +239,8 @@ void AltIndex::onEdgeChange(EdgeId e, const std::array<double, NUM_PROFILES>& ol
     double oldDef = it == T.changed.end() ? 0.0 : it->second.second;
     double newDef = 0;
     if (!std::isfinite(base)) {
-      if (std::isfinite(newCost[p])) {  // edge unusable at build time became usable
+      if (std::isfinite(newCost[p])) {
         if (g && !T.stale) {
-          // adopt the current cost as its build cost and repair the potentials around it
           T.changed[e] = {newCost[p], 0.0};
           repairEdge(T, *g, p, e, newCost[p]);
           continue;
@@ -283,7 +271,7 @@ void AltIndex::repairEdge(Table& T, const DynamicGraph& g, int profile, EdgeId e
   if (!T.built || T.stale || T.n == 0 || !std::isfinite(c)) return;
   const size_t stride = T.fwd.size() / T.n;
   const size_t n = static_cast<size_t>(g.numNodes());
-  if (n > T.n) {  // rows for new nodes: +inf is a feasible potential until repaired below
+  if (n > T.n) {
     T.fwd.resize(n * stride, std::numeric_limits<float>::infinity());
     T.rev.resize(n * stride, std::numeric_limits<float>::infinity());
     T.n = n;
@@ -293,7 +281,6 @@ void AltIndex::repairEdge(Table& T, const DynamicGraph& g, int profile, EdgeId e
   std::vector<std::pair<double, int>> heap;
   auto cmp = std::greater<std::pair<double, int>>();
   for (int l = 0; l < T.L; ++l) {
-    // forward: d(L, .) may drop for nodes reachable from v
     double fu = T.fwd[static_cast<size_t>(u) * stride + l];
     if (std::isfinite(fu) && static_cast<float>(fu + c) < T.fwd[static_cast<size_t>(v) * stride + l]) {
       heap.clear();
@@ -303,13 +290,11 @@ void AltIndex::repairEdge(Table& T, const DynamicGraph& g, int profile, EdgeId e
         std::pop_heap(heap.begin(), heap.end(), cmp);
         auto [d, x] = heap.back();
         heap.pop_back();
-        if (d > T.fwd[static_cast<size_t>(x) * stride + l]) continue;  // stale entry
+        if (d > T.fwd[static_cast<size_t>(x) * stride + l]) continue;
         ++settled;
         g.forEachOut(x, [&](EdgeId f, NodeId y) {
           double cf = buildCost(T, g, f, profile);
           if (!std::isfinite(cf)) return;
-          // compare in storage precision: every accepted update strictly lowers the stored
-          // float, so the propagation terminates even where float rounding is coarse (|d| ~ 1e12)
           float& fy = T.fwd[static_cast<size_t>(y) * stride + l];
           const float nf = static_cast<float>(d + cf);
           if (nf < fy) {
@@ -320,7 +305,6 @@ void AltIndex::repairEdge(Table& T, const DynamicGraph& g, int profile, EdgeId e
         });
       }
     }
-    // reverse: d(., L) may drop for nodes that reach u
     double rv = T.rev[static_cast<size_t>(v) * stride + l];
     if (std::isfinite(rv) && static_cast<float>(c + rv) < T.rev[static_cast<size_t>(u) * stride + l]) {
       heap.clear();
@@ -330,7 +314,7 @@ void AltIndex::repairEdge(Table& T, const DynamicGraph& g, int profile, EdgeId e
         std::pop_heap(heap.begin(), heap.end(), cmp);
         auto [d, x] = heap.back();
         heap.pop_back();
-        if (d > T.rev[static_cast<size_t>(x) * stride + l]) continue;  // stale entry
+        if (d > T.rev[static_cast<size_t>(x) * stride + l]) continue;
         ++settled;
         g.forEachIn(x, [&](EdgeId f, NodeId y) {
           double cf = buildCost(T, g, f, profile);
@@ -356,7 +340,6 @@ void AltIndex::onEdgeAdded(const DynamicGraph& g, EdgeId e) {
     if (!T.built || T.stale) continue;
     double c = edgeCost(g, e, p);
     if (!std::isfinite(c)) {
-      // unusable now: remember build cost INF so a later availability change triggers repair
       T.changed[e] = {INF, 0.0};
       continue;
     }
@@ -374,10 +357,9 @@ size_t AltIndex::memoryBytes() const {
   return b;
 }
 
-// ------------------------------------------------------------------ cache
 void RouteCache::insert(uint64_t key, const Path& p) {
   if (max_ == 0) return;
-  if (index_.size() >= max_) clear();  // simple full eviction keeps memory bounded
+  if (index_.size() >= max_) clear();
   int32_t i = index_.find(key);
   if (i < 0) {
     if (!free_.empty()) {
@@ -403,7 +385,7 @@ int RouteCache::invalidateEdge(EdgeId e) {
     if (i >= 0) {
       ++removed;
       Path& slot = paths_[static_cast<size_t>(i)];
-      slot = Path();  // release the edge vectors now
+      slot = Path();
       free_.push_back(i);
     }
   }
@@ -426,7 +408,6 @@ size_t RouteCache::memoryBytes() const {
   return b;
 }
 
-// ------------------------------------------------------------------ router
 Router::Router(const DynamicGraph& g) : g_(g) {}
 
 int Router::capClass(double minCap) {
@@ -443,7 +424,6 @@ std::array<double, NUM_PROFILES> Router::edgeCosts(EdgeId e) const {
 }
 
 void Router::ensureAlt(int profile) {
-  // first build is lazy; rebuilds after decreases/staleness happen in maintain() (cycle boundary)
   if (algo_ != RouteAlgo::ALT && !boundsOn_) return;
   if (!alt_.built(profile)) {
     ws_.ensure(g_.numNodes());
@@ -485,7 +465,6 @@ const Path& Router::route(NodeId s, NodeId t, int profile, double minCap) {
 }
 
 void Router::sampleNaive(NodeId s, NodeId t, int profile, double minCap, uint64_t actualSettled) {
-  // Measure what a plain Dijkstra would have explored on this exact query.
   Counters saved = counters();
   uint64_t before = counters().routingSettled;
   (void)dijkstra(s, t, profile, minCap, INF);
@@ -504,7 +483,6 @@ Path Router::compute(NodeId s, NodeId t, int profile, double minCap, double boun
     case RouteAlgo::Dijkstra: return dijkstra(s, t, profile, minCap, bound);
     case RouteAlgo::Bidirectional: return bidirectional(s, t, profile, minCap);
     default:
-      // a stale table gives no guidance until the next rebuild: bidirectional search is exact and faster
       if (alt_.stale(profile) && !std::isfinite(bound)) return bidirectional(s, t, profile, minCap);
       return astar(s, t, profile, minCap, bound);
   }
@@ -614,7 +592,6 @@ Path Router::bidirectional(NodeId s, NodeId t, int profile, double minCap) {
     return p;
   }
   if (meet < 0 || !std::isfinite(mu)) return p;
-  // forward part s -> from(meet), then meet edge, then backward part to(meet) -> t
   NodeId u = g_.from(meet), v = g_.to(meet);
   std::vector<EdgeId> front;
   for (NodeId x = u; x != s;) {
@@ -645,7 +622,7 @@ Path Router::astar(NodeId s, NodeId t, int profile, double minCap, double bound)
     hStamp_.resize(n, 0);
     hMemo_.resize(n, 0);
   }
-  if (++fuelCur_ == 0) {  // stamp wrap-around: clear both stamp arrays
+  if (++fuelCur_ == 0) {
     std::fill(hStamp_.begin(), hStamp_.end(), 0);
     std::fill(hClosed_.begin(), hClosed_.end(), 0);
     std::fill(fuelStamp_.begin(), fuelStamp_.end(), 0);
@@ -653,7 +630,6 @@ Path Router::astar(NodeId s, NodeId t, int profile, double minCap, double bound)
   }
   const uint32_t hs = fuelCur_;
   const AltIndex::Bound H(alt_, profile, t);
-  // h(v) is a pure function of (v, t, tables) during one query: memoise it per node
   auto h = [&](NodeId v) {
     if (hStamp_[v] != hs) {
       hStamp_[v] = hs;
@@ -684,7 +660,7 @@ Path Router::astar(NodeId s, NodeId t, int profile, double minCap, double bound)
       if (!std::isfinite(c)) return;
       double nd = d + c;
       if (nd < ws_.dist(v)) {
-        ws_.set(v, nd, e);  // also reopens v if it was closed (inconsistent bound after slack)
+        ws_.set(v, nd, e);
         double hv = h(v);
         if (nd + hv <= bound) pq.push({nd + hv, nd, v});
       }
@@ -734,20 +710,12 @@ int Router::fullDijkstra(NodeId s, int profile, bool reverse, std::vector<double
   return settled;
 }
 
-// ---------------------------------------------------------- fuel-constrained labels
 Path Router::routeFuel(NodeId s, NodeId t, int profile, double fuelCap, double fuelStart,
                        const std::vector<uint8_t>& refuel, double minCap, int buckets, double refuelPenalty) {
   using Label = FuelLabel;
   const int B = std::max(2, buckets);
   const int n = g_.numNodes();
-  // Label budget per search. Every label counts against the scheduler's work cap, and on 100k-node
-  // galaxies an uncapped search averaged ~190k labels: a handful of fuel legs used up a whole
-  // cycle. A leg that needs more than 50k labels is reported infeasible for this ship, so the
-  // mission goes to another candidate (extreme: 23k -> 63k on-time missions; small/medium/large
-  // unchanged).
   const size_t maxLabels = 50000;
-  // flat (node, bucket) table: fuelMin_[v*B+b] = min settled cost over buckets >= b of v, so the
-  // dominance test (some settled label with fuel bucket >= ours and cost <= ours) is one lookup
   if (fuelB_ != B || fuelStamp_.size() < static_cast<size_t>(n)) {
     fuelB_ = B;
     fuelStamp_.assign(n, 0);
@@ -772,25 +740,11 @@ Path Router::routeFuel(NodeId s, NodeId t, int profile, double fuelCap, double f
     }
     return r;
   };
-  // Goal direction: ALT bound on the profile cost. Refuel steps add a non-negative cost at the
-  // same node and the capacity/fuel filters only remove edges, so the bound stays admissible and
-  // consistent whenever the table is exact for the current costs (no slack). Otherwise h = 0.
   if (algo_ == RouteAlgo::ALT || boundsOn_) ensureAlt(profile);
-  // ALT only with a dense landmark set: with 4-8 landmarks (large/extreme galaxies) its bound is
-  // far below the true distance and the label search wanders (extreme: ~86 % of fuel searches hit
-  // the label limit). The bounded exact sweep below is never weaker and its cost is a ball around t.
   const bool useH = alt_.landmarkCount() >= 16 && alt_.built(profile) && !alt_.stale(profile) &&
                     alt_.slack(profile) <= 0;
   const AltIndex::Bound H = useH ? AltIndex::Bound(alt_, profile, t) : AltIndex::Bound();
-  // Without a usable ALT table, one reverse Dijkstra from t on the current costs (capacity filter
-  // applied, fuel ignored) gives the exact fuel-free distance: a consistent bound that is never
-  // weaker than ALT. It costs O((V+E) log V) once, against label searches that otherwise grow to
-  // ~B times the reachable graph. It also proves early that t is unreachable.
-  // Bounded: the sweep stops at radius R = 2 d(s,t) + 4 refuel fees once s is settled. Nodes it
-  // settled get their exact distance, all others the radius at which it stopped (their true
-  // distance is at least that), i.e. h = min(d, R): still consistent, and the sweep covers a ball
-  // around t instead of the whole graph (100k-node galaxies).
-  double hCap = INF;   // value for nodes the sweep did not settle (INF only after a complete sweep)
+  double hCap = INF;
   if (!H.active()) {
     if (hClosed_.size() < static_cast<size_t>(n)) hClosed_.resize(n, 0);
     MinHeap rq;
@@ -815,7 +769,7 @@ Path Router::routeFuel(NodeId s, NodeId t, int profile, double fuelCap, double f
       ++rs;
       if (u == s) R = 2.0 * d + 4.0 * refuelPenalty;
       g_.forEachIn(u, [&](EdgeId e, NodeId w) {
-        if (g_.cap(e) < minCap || g_.fuel(e) > fuelCap + 1e-9) return;  // never traversable
+        if (g_.cap(e) < minCap || g_.fuel(e) > fuelCap + 1e-9) return;
         double c = cost(e, profile);
         if (!std::isfinite(c)) return;
         double nd = d + c;
@@ -829,13 +783,13 @@ Path Router::routeFuel(NodeId s, NodeId t, int profile, double fuelCap, double f
     counters().nodesExplored += rs;
     counters().statesExplored += rs;
     counters().routingSettled += rs;
-    if (complete && hClosed_[s] != cur) return Path();  // t unreachable from s even with unlimited fuel
+    if (complete && hClosed_[s] != cur) return Path();
     hCap = complete ? INF : radius;
   }
   auto h = [&](int v) {
     if (!H.active()) {
-      if (hClosed_[v] == cur) return hMemo_[v];  // exact (settled)
-      return hCap;  // not settled: true distance >= the sweep radius (INF: cannot reach t)
+      if (hClosed_[v] == cur) return hMemo_[v];
+      return hCap;
     }
     if (hStamp_[v] != cur) {
       hStamp_[v] = cur;
@@ -854,13 +808,13 @@ Path Router::routeFuel(NodeId s, NodeId t, int profile, double fuelCap, double f
   auto settle = [&](int v, double cost, double fuel) {
     double* r = row(v);
     for (int b = bucketOf(fuel); b >= 0; --b) {
-      if (r[b] <= cost) break;  // lower buckets already hold something at least as good
+      if (r[b] <= cost) break;
       r[b] = cost;
     }
   };
   std::vector<Label>& labels = fuelLabels_;
   labels.clear();
-  using LItem = std::pair<double, int>;  // (cost + h, label)
+  using LItem = std::pair<double, int>;
   std::vector<LItem>& heap = fuelHeap_;
   heap.clear();
   auto push = [&](double f, int li) {
@@ -881,7 +835,7 @@ Path Router::routeFuel(NodeId s, NodeId t, int profile, double fuelCap, double f
       counters().labelsPruned++;
       continue;
     }
-    settle(L.node, L.cost, L.fuel);  // duplicate-state elimination
+    settle(L.node, L.cost, L.fuel);
     ++expanded;
     if (L.node == t) {
       found = li;
@@ -930,7 +884,6 @@ Path Router::routeFuel(NodeId s, NodeId t, int profile, double fuelCap, double f
   return p;
 }
 
-// ---------------------------------------------------------- Pareto labels
 std::vector<Path> Router::paretoPaths(NodeId s, NodeId t, double minCap, int maxLabelsPerNode, double eps,
                                       int maxTotalLabels) {
   struct Label {
@@ -941,15 +894,11 @@ std::vector<Path> Router::paretoPaths(NodeId s, NodeId t, double minCap, int max
   const int n = g_.numNodes();
   std::vector<Label> labels;
   labels.reserve(1024);
-  // node -> permanent labels, flat and reused across calls (only touched nodes are cleared)
   if (static_cast<int>(paretoPerm_.size()) < n) paretoPerm_.resize(n);
   for (int v : paretoTouched_) paretoPerm_[v].clear();
   paretoTouched_.clear();
   auto& perm = paretoPerm_;
   std::vector<int> targetLabels;
-  // Completion-time bound for pruning. Preferred: the ALT bound on mean travel time (cheap per
-  // node, memoised). Without a usable table: one reverse Dijkstra from t on the label time metric
-  // (mean + 2 sigma), which is exact and also marks nodes that cannot reach t at all.
   if (static_cast<int>(hStamp_.size()) < n) {
     hStamp_.resize(n, 0);
     hMemo_.resize(n, 0);
@@ -993,7 +942,7 @@ std::vector<Path> Router::paretoPaths(NodeId s, NodeId t, double minCap, int max
   }
   auto lbOf = [&](int v) {
     if (hStamp_[v] != cur) {
-      if (!useAlt) return INF;  // not reverse-reachable
+      if (!useAlt) return INF;
       hStamp_[v] = cur;
       hMemo_[v] = H(v);
     }
@@ -1022,7 +971,7 @@ std::vector<Path> Router::paretoPaths(NodeId s, NodeId t, double minCap, int max
       counters().labelsPruned++;
       continue;
     }
-    if (static_cast<int>(lst.size()) >= maxLabelsPerNode) {  // bounded label sets
+    if (static_cast<int>(lst.size()) >= maxLabelsPerNode) {
       counters().labelsPruned++;
       continue;
     }
@@ -1036,11 +985,10 @@ std::vector<Path> Router::paretoPaths(NodeId s, NodeId t, double minCap, int max
     g_.forEachOut(L.node, [&](EdgeId e, NodeId v) {
       if (!g_.available(e) || g_.cap(e) < minCap) return;
       double lb = lbOf(v);
-      if (!std::isfinite(lb)) return;  // v cannot reach t
+      if (!std::isfinite(lb)) return;
       double rel = g_.rel(e);
       Label nl{L.time + g_.tmean(e) + 2.0 * g_.sigma(e), L.risk + g_.risk(e) + (rel >= 1 ? 0 : -std::log(rel)),
                v, li, e};
-      // completion bound: time >= time + LB_time(v,t), risk >= current risk
       for (int o : targetLabels)
         if (labels[o].time <= (1 + eps) * (nl.time + lb) + 1e-12 && labels[o].risk <= (1 + eps) * nl.risk + 1e-12) {
           counters().labelsPruned++;
@@ -1090,7 +1038,7 @@ void Router::nearestSources(NodeId t, int profile, int k, int settleLimit, const
     ++settled;
     if (u != t && isSource(u)) {
       out.emplace_back(u, d);
-      if (paths) {  // follow the reverse-search tree: pred(x) is the edge x -> next towards t
+      if (paths) {
         std::vector<EdgeId> p;
         for (NodeId x = u; x != t;) {
           EdgeId e = ws2_.pred(x);
@@ -1127,8 +1075,8 @@ int Router::onEdgeChanged(EdgeId e, const std::array<double, NUM_PROFILES>& oldC
     if (nc[p] < oldCost[p] - 1e-12) decreased = true;
   }
   int dropped = 0;
-  if (increased) dropped += cache_.invalidateEdge(e);  // targeted invalidation
-  if (decreased) dropped += invalidateForCheaperEdge(e);  // cached paths it may improve
+  if (increased) dropped += cache_.invalidateEdge(e);
+  if (decreased) dropped += invalidateForCheaperEdge(e);
   return dropped;
 }
 
@@ -1151,8 +1099,8 @@ int Router::invalidateForCheaperEdge(EdgeId e) {
     dropped = cache_.eraseIf([&](uint64_t k, const Path& P) {
       int p = RouteCache::keyProfile(k);
       if (p >= NUM_PROFILES || !usable[p]) return true;
-      if (!std::isfinite(ce[p])) return false;  // e unusable for this profile: cannot help
-      if (!P.found) return true;                // "no path" may now be wrong
+      if (!std::isfinite(ce[p])) return false;
+      if (!P.found) return true;
       NodeId s = RouteCache::keySource(k), t = RouteCache::keyTarget(k);
       double lb = alt_.lowerBound(p, s, u) + ce[p] + alt_.lowerBound(p, v, t);
       return lb < P.cost - 1e-9 * std::max(1.0, P.cost);
@@ -1163,7 +1111,7 @@ int Router::invalidateForCheaperEdge(EdgeId e) {
 }
 
 void Router::onEdgeAdded(EdgeId e) {
-  alt_.onEdgeAdded(g_, e);  // in-place landmark repair (no full rebuild needed)
+  alt_.onEdgeAdded(g_, e);
   invalidateForCheaperEdge(e);
 }
 
@@ -1185,4 +1133,4 @@ size_t Router::memoryBytes() const {
   return alt_.memoryBytes() + cache_.memoryBytes() + ws_.memoryBytes() + ws2_.memoryBytes();
 }
 
-}  // namespace chronos
+}

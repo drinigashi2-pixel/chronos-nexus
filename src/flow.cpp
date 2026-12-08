@@ -1,6 +1,3 @@
-// flow.cpp - primal-dual min-cost flow and the reduced-network resource allocator.
-// MinCostFlow::solve: O(phases * ((V+E) log V + blocking flow)); restorePotentials: SPFA on reduced costs.
-// Allocation per resource: D reverse bounded searches + one warm-startable MCF solve.
 #include "chronos/flow.hpp"
 
 #include <queue>
@@ -8,7 +5,7 @@
 namespace chronos {
 
 namespace {
-constexpr double COST_SCALE = 100.0;  // fixed-point scaling of per-unit costs
+constexpr double COST_SCALE = 100.0;
 constexpr MinCostFlow::Cost CINF = std::numeric_limits<MinCostFlow::Cost>::max() / 4;
 MinCostFlow::Cap toCap(double v) {
   if (!(v > 0)) return 0;
@@ -19,9 +16,8 @@ MinCostFlow::Cost toCost(double v) {
   if (!std::isfinite(v)) return CINF / 1024;
   return static_cast<MinCostFlow::Cost>(std::llround(v * COST_SCALE));
 }
-}  // namespace
+}
 
-// ================================================================ MinCostFlow
 void MinCostFlow::reset(int n) {
   head_.assign(std::max(0, n), -1);
   next_.clear(); to_.clear(); cap_.clear(); cap0_.clear(); cost_.clear();
@@ -65,8 +61,8 @@ bool MinCostFlow::dijkstra(int s, int t) {
     for (int a = head_[u]; a != -1; a = next_[a]) {
       if (cap_[a] <= 0) continue;
       int v = to_[a];
-      Cost rc = cost_[a] + pot_[u] - pot_[v];  // >= 0 by invariant
-      if (rc < 0) rc = 0;                       // defensive (never triggers with valid potentials)
+      Cost rc = cost_[a] + pot_[u] - pot_[v];
+      if (rc < 0) rc = 0;
       if (d + rc < dist_[v]) {
         dist_[v] = d + rc;
         pq.push({dist_[v], v});
@@ -84,7 +80,7 @@ MinCostFlow::Cap MinCostFlow::dfs(int v, int t, Cap f) {
   for (int& a = it_[v]; a != -1; a = next_[a]) {
     int w = to_[a];
     if (cap_[a] <= 0 || level_[w] != level_[v] + 1) continue;
-    if (cost_[a] + pot_[v] - pot_[w] != 0) continue;  // admissible = zero reduced cost
+    if (cost_[a] + pot_[v] - pot_[w] != 0) continue;
     Cap d = dfs(w, t, std::min(f, cap_[a]));
     if (d > 0) {
       cap_[a] -= d;
@@ -126,7 +122,7 @@ MinCostFlow::Result MinCostFlow::solve(int s, int t, Cap maxFlow, const Deadline
   Result r;
   if (s == t || s < 0 || t < 0) return r;
   if (dirty_) {
-    if (restorePotentials(&dl) < 0) {  // deadline hit while repairing potentials
+    if (restorePotentials(&dl) < 0) {
       r.timedOut = true;
       return r;
     }
@@ -164,7 +160,6 @@ MinCostFlow::Cap MinCostFlow::cancelThrough(int arc, Cap amount, int s, int t) {
   Cap done = 0;
   std::vector<int> seen(n, 0), predArc(n, -1);
   int stampv = 0;
-  // DFS from `start` following arcs selected by `ok`; returns arc list from start to goal.
   auto search = [&](int start, int goal, bool backward, std::vector<int>& out) -> bool {
     out.clear();
     if (start == goal) return true;
@@ -176,7 +171,6 @@ MinCostFlow::Cap MinCostFlow::cancelThrough(int arc, Cap amount, int s, int t) {
       int u = stack.back();
       stack.pop_back();
       for (int a = head_[u]; a != -1; a = next_[a]) {
-        // backward: odd residual arcs u -> w with cap > 0 correspond to forward flow w -> u
         bool okArc = backward ? ((a & 1) && cap_[a] > 0) : (!(a & 1) && flow(a) > 0);
         if (!okArc) continue;
         int w = to_[a];
@@ -186,7 +180,7 @@ MinCostFlow::Cap MinCostFlow::cancelThrough(int arc, Cap amount, int s, int t) {
         if (w == goal) {
           for (int x = goal; x != start;) {
             int pa = predArc[x];
-            out.push_back(backward ? (pa ^ 1) : pa);  // store forward arcs
+            out.push_back(backward ? (pa ^ 1) : pa);
             x = to_[pa ^ 1];
           }
           if (!backward) std::reverse(out.begin(), out.end());
@@ -228,10 +222,6 @@ void MinCostFlow::setCapacity(int arc, Cap cap, int s, int t) {
 }
 
 int MinCostFlow::restorePotentials(const Deadline* dl) {
-  // SPFA on REDUCED costs from a virtual source (all distances 0): with the old potentials most
-  // arcs are still non-negative, so only the few violated arcs propagate (near-linear in practice).
-  // Any cycle in the predecessor graph is negative: cancel it and restart. On success
-  // pot += dist gives feasible potentials. Returns #cycles cancelled, or -1 if the deadline hit.
   int n = numNodes();
   int cancelled = 0;
   std::vector<Cost> d(n);
@@ -271,7 +261,7 @@ int MinCostFlow::restorePotentials(const Deadline* dl) {
     while (head < q.size()) {
       int u = q[head++];
       inq[u] = 0;
-      if (head > static_cast<size_t>(4 * n) + 1024) {  // compact the queue
+      if (head > static_cast<size_t>(4 * n) + 1024) {
         q.erase(q.begin(), q.begin() + static_cast<long>(head));
         head = 0;
       }
@@ -337,7 +327,6 @@ bool MinCostFlow::checkConservation(int s, int t) const {
   return bal[s] == -bal[t];
 }
 
-// ================================================================ allocator
 ResourceAllocator::ResourceAllocator(World& w, Router& r) : w_(w), router_(r) {}
 
 namespace {
@@ -350,7 +339,7 @@ Info makeInfo(int kind, NodeId i, NodeId j, double unit = 0) {
   a.unitCost = unit;
   return a;
 }
-}  // namespace
+}
 
 double ResourceAllocator::unitPenalty(NodeId j, int r) const {
   const Planet& p = w_.planets[j];
@@ -402,14 +391,14 @@ void ResourceAllocator::addSupplyNode(int r, NodeId i, double supply, double ove
   int node = N.mcf.addNode();
   N.nodeOf[i] = node;
   ArcInfo inf = makeInfo<ArcInfo>(0, i, i);
-  N.supplyArc[i] = newArc(N, N.F, node, overflow, 0.0, inf);           // overflow first (would be wasted)
-  N.supplyArc2[i] = newArc(N, N.F, node, supply - overflow, 0.01, inf);  // regular surplus
+  N.supplyArc[i] = newArc(N, N.F, node, overflow, 0.0, inf);
+  N.supplyArc2[i] = newArc(N, N.F, node, supply - overflow, 0.01, inf);
 }
 
 void ResourceAllocator::precomputeSources(const Deadline& dl) {
   cands_.clear();
   int P = w_.numPlanets();
-  std::vector<std::pair<double, NodeId>> order;  // most important deficits first (anytime)
+  std::vector<std::pair<double, NodeId>> order;
   for (int j = 0; j < P; ++j) {
     double best = 0;
     for (int r = 0; r < NUM_RESOURCES; ++r)
@@ -421,11 +410,11 @@ void ResourceAllocator::precomputeSources(const Deadline& dl) {
   std::vector<std::vector<EdgeId>> paths;
   std::array<int, NUM_RESOURCES> cnt{};
   for (size_t k = 0; k < order.size(); ++k) {
-    if ((k & 63) == 0 && dl.expired()) break;  // remaining deficits get only shortage arcs this cycle
+    if ((k & 63) == 0 && dl.expired()) break;
     NodeId j = order[k].second;
     int needed = 0;
     for (int r = 0; r < NUM_RESOURCES; ++r) {
-      cnt[r] = demand_[r][j] >= cfg_.minShipment ? 0 : cfg_.K;  // resources j does not need are "full"
+      cnt[r] = demand_[r][j] >= cfg_.minShipment ? 0 : cfg_.K;
       needed += cnt[r] == 0 ? 1 : 0;
     }
     router_.nearestSources(
@@ -460,19 +449,19 @@ void ResourceAllocator::addDeficitNode(int r, NodeId j, double demand) {
     return v < static_cast<NodeId>(sup.size()) && N.nodeOf[v] >= 0 && N.supplyArc[v] >= 0;
   };
   auto pre = cands_.find(j);
-  if (pre != cands_.end()) {  // shared multi-resource search (allocate)
+  if (pre != cands_.end()) {
     for (const auto& c : pre->second)
       if (static_cast<int>(src.size()) < cfg_.K && isSrc(c.v)) {
         src.push_back({c.v, c.cost});
         paths.push_back(c.path);
       }
-  } else if (!inAllocate_) {  // planets that became deficits after the cycle plan (repair)
+  } else if (!inAllocate_) {
     router_.nearestSources(j, PROFILE_CARGO, cfg_.K, cfg_.settleLimit, isSrc, src, &paths);
-  }  // else: source discovery ran out of time for j -> only its shortage arc this cycle
+  }
   for (size_t k = 0; k < src.size(); ++k) {
     NodeId i = src[k].first;
     double unit = src[k].second / std::max(1.0, cfg_.refShipCap);
-    if (unit >= pen) continue;  // never cheaper than the shortage
+    if (unit >= pen) continue;
     Path p;
     p.edges = paths[k];
     fillPathMetrics(w_.graph, p, PROFILE_CARGO);
@@ -494,8 +483,6 @@ void ResourceAllocator::addDeficitNode(int r, NodeId j, double demand) {
 }
 
 int ResourceAllocator::boundCapacities(int r) {
-  // Arcs are created with their route bottleneck; this only fixes arcs of the same resource that
-  // jointly over-use a shared edge, or arcs whose route vanished.
   Net& N = net_[r];
   int tightened = 0;
   std::unordered_map<EdgeId, double> load;
@@ -538,7 +525,6 @@ void ResourceAllocator::solveResource(int r, const Deadline& dl, AllocationStats
       st->timedOut = st->timedOut || res.timedOut;
     }
     if (res.timedOut) {
-      // anytime fallback: route every unmet unit through its shortage arc
       for (size_t j = 0; j < N.demandArc.size(); ++j) {
         int da = N.demandArc[j];
         if (da < 0) continue;
@@ -562,14 +548,12 @@ void ResourceAllocator::dropShipment(Shipment& sh) {
 }
 
 void ResourceAllocator::collectShipments(int r, double now, std::vector<int>* added, std::vector<int>* cancelled) {
-  // Diff the flow on each transport arc against what was already materialised, so that a
-  // re-optimisation after an event only cancels/creates the difference (stable plans).
   Net& N = net_[r];
   for (int a : N.transport) {
     ArcInfo& I = N.info[a / 2];
     double f = static_cast<double>(N.mcf.flow(a));
     double have = I.shipped + I.dropped;
-    if (f < have - 0.5) {  // flow decreased: cancel shipments (latest first) until consistent
+    if (f < have - 0.5) {
       while (!I.shipments.empty() && I.shipped + I.dropped > f + 0.5) {
         Shipment& sh = ship_[I.shipments.back()];
         I.shipped -= sh.amount;
@@ -606,8 +590,6 @@ void ResourceAllocator::collectShipments(int r, double now, std::vector<int>* ad
 }
 
 void ResourceAllocator::enforceTripBudget() {
-  // Each shipment needs at least one trip: keep the most urgent ones (earliest deadline, then
-  // highest shortage penalty per unit) and drop the rest; their deficits are re-planned next cycle.
   std::vector<int> act;
   for (const auto& sh : ship_)
     if (sh.active) act.push_back(sh.id);
@@ -647,7 +629,6 @@ void ResourceAllocator::refreshShortageWaste(int r) {
 }
 
 void ResourceAllocator::greedyAllocate(int r, double now) {
-  // Baseline: deficits by decreasing penalty take from their cheapest sources.
   int P = w_.numPlanets();
   auto& sup = supply_[r];
   auto& dem = demand_[r];
@@ -662,7 +643,7 @@ void ResourceAllocator::greedyAllocate(int r, double now) {
   std::vector<std::vector<EdgeId>> paths;
   for (int j : order) {
     double need = dem[j];
-    if (allocDl_.expired()) {  // out of time: the remaining deficits stay short this cycle
+    if (allocDl_.expired()) {
       shortage_[static_cast<size_t>(j) * NUM_RESOURCES + r] = need;
       continue;
     }
@@ -742,11 +723,6 @@ AllocationStats ResourceAllocator::allocate(const AllocConfig& cfg, double now, 
     }
   }
   if (cfg.maxShipments <= 0 && P > 50000) {
-    // Trip budget exhausted on a 100k-node galaxy: enforceTripBudget() would drop every shipment,
-    // so building and solving the networks only costs time (~12 s per cycle, ~20 % of the run).
-    // Planned shortage = the whole deficit; repair() has no network until the next cycle. Smaller
-    // galaxies keep solving: there the networks let event repairs create shipments (measured on
-    // large: skipping there cost ~0.5 points).
     for (int r = 0; r < NUM_RESOURCES; ++r) {
       net_[r] = Net();
       for (int p = 0; p < P; ++p) {
@@ -764,7 +740,6 @@ AllocationStats ResourceAllocator::allocate(const AllocConfig& cfg, double now, 
   inAllocate_ = true;
   allocDl_ = dl;
   if (cfg.method == AllocMethod::MinCostFlow) {
-    // at most half of the allocation time for source discovery, the rest for the flow solves
     precomputeSources(Deadline::inMs(0.5 * std::max(0.0, dl.remainingMs())));
   }
   for (int r : CRITICALITY_ORDER) {
@@ -833,7 +808,6 @@ ResourceAllocator::RepairResult ResourceAllocator::repair(const std::vector<Edge
   lastIncoming_.resize(static_cast<size_t>(P) * NUM_RESOURCES, 0.0);
   lastOutgoing_.resize(static_cast<size_t>(P) * NUM_RESOURCES, 0.0);
   std::array<bool, NUM_RESOURCES> touched{};
-  // 1) arcs whose priced route uses a changed edge: close them, re-route if possible
   for (EdgeId e : changedEdges) {
     auto it = arcByEdge_.find(e);
     if (it == arcByEdge_.end()) continue;
@@ -848,7 +822,7 @@ ResourceAllocator::RepairResult ResourceAllocator::repair(const std::vector<Edge
       double newCost = 0;
       for (EdgeId x : I.path) newCost += edgeCost(w_.graph, x, PROFILE_CARGO);
       double oldCost = I.unitCost * std::max(1.0, cfg_.refShipCap);
-      if (stillOk && newCost <= oldCost * 1.05) continue;  // still valid and not notably worse
+      if (stillOk && newCost <= oldCost * 1.05) continue;
       N.mcf.setCapacity(a, 0, N.S, N.T);
       touched[r] = true;
       const Path& p = router_.route(I.i, I.j, PROFILE_CARGO);
@@ -866,7 +840,6 @@ ResourceAllocator::RepairResult ResourceAllocator::repair(const std::vector<Edge
       }
     }
   }
-  // 2) planets whose rates/stock/population changed: update supply / demand arcs
   for (NodeId p : changedPlanets) {
     if (p < 0 || p >= P) continue;
     for (int r = 0; r < NUM_RESOURCES; ++r) {
@@ -889,7 +862,7 @@ ResourceAllocator::RepairResult ResourceAllocator::repair(const std::vector<Edge
       if (N.supplyArc[p] >= 0) {
         N.mcf.setCapacity(N.supplyArc[p], toCap(o), N.S, N.T);
         N.mcf.setCapacity(N.supplyArc2[p], toCap(std::max(0.0, s - o)), N.S, N.T);
-        if (d >= cfg_.minShipment && N.demandArc[p] < 0) {  // supplier turned into a deficit planet
+        if (d >= cfg_.minShipment && N.demandArc[p] < 0) {
           N.supplyArc[p] = N.supplyArc2[p] = -1;
           addDeficitNode(r, p, d);
         }
@@ -903,7 +876,6 @@ ResourceAllocator::RepairResult ResourceAllocator::repair(const std::vector<Edge
       }
     }
   }
-  // 3) warm-start re-augmentation and shipment diff
   for (int r = 0; r < NUM_RESOURCES; ++r) {
     if (!touched[r]) continue;
     rr.resourcesTouched++;
@@ -928,4 +900,4 @@ size_t ResourceAllocator::memoryBytes() const {
   return b;
 }
 
-}  // namespace chronos
+}

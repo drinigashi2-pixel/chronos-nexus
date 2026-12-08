@@ -1,6 +1,3 @@
-// sim.cpp - per-cycle pipeline, execution model with stochastic travel times and
-// failures, accounting, and output writers. Per cycle: O(P R) planet updates +
-// allocation + scheduling (budgeted) + O(events * replan).
 #include "chronos/sim.hpp"
 
 #include <cstdio>
@@ -13,7 +10,7 @@
 namespace chronos {
 
 namespace {
-constexpr double GRACE_DAYS = 3.0;     // critical shortage tolerated before population loss
+constexpr double GRACE_DAYS = 3.0;
 constexpr double POP_LOSS_PER_DAY = 0.02;
 constexpr double EXPIRE_GRACE_H = 48.0;
 constexpr double MATERIALS_PER_COST = 0.05;
@@ -27,7 +24,7 @@ std::string extPath(const World& w, const std::vector<EdgeId>& edges, NodeId sta
   }
   return s;
 }
-}  // namespace
+}
 
 Simulator::Simulator(World& w, const SimConfig& cfg)
     : w_(w),
@@ -41,7 +38,6 @@ Simulator::Simulator(World& w, const SimConfig& cfg)
       replan_(w, router_, sched_, alloc_, pred_, dep_),
       rng_(cfg.seed) {}
 
-// ------------------------------------------------------------------ helpers
 double Simulator::chunkCapacity() const {
   std::vector<double> caps;
   for (const auto& s : w_.ships)
@@ -112,7 +108,6 @@ void Simulator::reindexPlans(const std::vector<int>* ships) {
     for (int m : sched_.solution().seq[s]) dep_.indexMission(w_, m);
 }
 
-// ------------------------------------------------------------------ execution
 void Simulator::commitMission(int s, int m) {
   Ship& S = w_.ships[s];
   Mission& M = w_.missions[m];
@@ -153,7 +148,6 @@ void Simulator::commitMission(int s, int m) {
   travel(P.emptyPath, start, PROFILE_CARGO, sched_.config().emptyLegFactor);
   double depart = std::max(t, M.release) + sched_.config().loadH;
   t = depart;
-  // load cargo (bounded by what the origin actually holds)
   Planet& O = w_.planets[M.origin];
   double loaded = std::min(M.amount, std::max(0.0, O.stock[M.resource]));
   O.stock[M.resource] -= loaded;
@@ -195,12 +189,10 @@ void Simulator::execute(double until) {
       if (!M.plan.valid || M.plan.ship != s || M.plan.seqIndex != 0) {
         std::vector<int> one{s};
         sched_.extractPlans(&one);
-        if (!w_.missions[m].plan.valid) break;  // infeasible head: left for repair
+        if (!w_.missions[m].plan.valid) break;
       }
       if (w_.missions[m].plan.plannedStart >= until) break;
       if (w_.planets[M.origin].stock[M.resource] <= 1e-6) {
-        // nothing to load at the origin: proactive missions are cancelled (the flow re-plans the
-        // deficit next cycle); input missions are delayed (unassigned, re-scheduled later)
         if (M.source == MissionSource::Proactive) {
           w_.missions[m].status = MissionStatus::Cancelled;
           sched_.deactivate({m});
@@ -269,7 +261,7 @@ void Simulator::completeFacilities(double now) {
     Planet& P = w_.planets[f.planet];
     double need = f.cost * MATERIALS_PER_COST;
     if (P.stock[C] + 1e-9 < need && now < f.completeAt + 72.0) {
-      f.completeAt += HOURS_PER_DAY;  // waiting for construction materials
+      f.completeAt += HOURS_PER_DAY;
       continue;
     }
     P.stock[C] = std::max(0.0, P.stock[C] - need);
@@ -336,7 +328,7 @@ void Simulator::handleShipLoss(int ship, double now, bool destroyed, double repa
   for (auto& f : inFlight_) {
     if (f.ship != ship || f.arrive <= now) continue;
     if (destroyed) {
-      f.failed = true;  // cargo lost with the ship
+      f.failed = true;
       w_.missions[f.mission].delivered = 0;
     } else {
       f.arrive += repairH;
@@ -383,36 +375,30 @@ void Simulator::runInfrastructure(const std::vector<NodeId>* planets, const std:
   if (!cycles_.empty()) cycles_.back().infraMs += t.ms();
 }
 
-// ------------------------------------------------------------------ one planning cycle
 void Simulator::planCycle(int day) {
-  Timer cycleTimer;  // everything this cycle spends counts against its share (see the scheduler deadline)
+  Timer cycleTimer;
   CycleRecord cr;
   cr.day = day;
   double now = w_.now;
-  if (budget_.memoryPressure()) {  // memory guard: drop memo tables first
+  if (budget_.memoryPressure()) {
     router_.cache().clear();
     router_.cache().setCapacity(10000);
     sched_.invalidateFuelCache();
   }
-  // 1) prediction
   pred_.rebuild(now);
   std::vector<ShortagePrediction> preds = pred_.upcoming(now, 7 * HOURS_PER_DAY);
   cr.predicted = static_cast<int>(preds.size());
-  // 2) meta layer (events were already repaired by the replanner when they happened, so the
-  //    cycle-level decision does not use the urgent-event rule)
   Features f = features();
   f.eventSeverity = 0;
   strat_ = meta_.choose(f, budget_, cfg_.schedForced);
   maxSeverity_ = 0;
   if (strat_.routing == RouteAlgo::Bidirectional && cfg_.routing == RouteAlgo::ALT && budget_.memoryPressure()) {
-    router_.setAlgo(RouteAlgo::Bidirectional);  // memory pressure: drop landmark tables
+    router_.setAlgo(RouteAlgo::Bidirectional);
     router_.setBoundsEnabled(false);
     router_.alt().dropAll();
     router_.cache().clear();
   }
-  // landmark rebuilds (after K decreases / new edges) only when they cost < 10% of a cycle budget
   {
-    // deterministic work model: (2L+1) full Dijkstras per profile at ~20k relaxations per ms
     double work = (2.0 * router_.alt().landmarkCount() + 1) * (w_.graph.numNodes() + w_.graph.numEdges()) / 20000.0;
     router_.setRebuildAllowed(2.0 * work < 0.10 * budget_.plannedCycleMs(f.cyclesTotal));
   }
@@ -422,13 +408,11 @@ void Simulator::planCycle(int day) {
   sched_.config().appendOnly = strat_.appendOnly;
   cr.strategy = schedMethodName(strat_.sched);
   cr.reason = strat_.reason;
-  // 3) resource allocation (reduced min-cost flow) -> proactive missions
   AllocConfig ac;
   ac.method = cfg_.allocForced >= 0 ? static_cast<AllocMethod>(cfg_.allocForced) : strat_.alloc;
   ac.K = strat_.allocK;
   double chunk = chunkCapacity();
   ac.refShipCap = chunk;
-  // soft fleet throughput for this cycle: ships free within 48 h with at most one queued mission
   double fleet = 0;
   for (size_t s = 0; s < w_.ships.size(); ++s) {
     const Ship& sh = w_.ships[s];
@@ -442,9 +426,6 @@ void Simulator::planCycle(int day) {
     size_t queued = s < sched_.solution().seq.size() ? sched_.solution().seq[s].size() : 0;
     if (sh.alive && sh.availableAt < now + 48.0 && queued <= 1) ++freeShips;
   }
-  // trip budget: free ships, and what the scheduling budget can insert this cycle (deterministic
-  // throughput model: ~1 insertion per ms on graphs up to 20k nodes, ~0.25 beyond) minus the
-  // missions still waiting for a ship, so the pool cannot grow faster than it can be scheduled
   {
     int V = w_.graph.numNodes();
     double rate = V <= 2000 ? 2.0 : (V <= 20000 ? 1.0 : (V <= 200000 ? 0.5 : 0.2));
@@ -476,7 +457,7 @@ void Simulator::planCycle(int day) {
     shippedTo[static_cast<size_t>(sh.to) * NUM_RESOURCES + sh.resource] = 1;
   }
   stats_.proactiveMissions += static_cast<int>(created.size());
-  cr.shipments = 0;  // shipments actually materialised (after the trip budget)
+  cr.shipments = 0;
   for (const auto& sh : alloc_.shipments()) cr.shipments += sh.active ? 1 : 0;
   cr.created = static_cast<int>(created.size());
   for (const auto& p : preds) {
@@ -489,7 +470,6 @@ void Simulator::planCycle(int day) {
     pr.covered = incoming[k] > 0 || shippedTo[k];
     predictions_.push_back(pr);
   }
-  // 4) scheduling: the meta layer re-decides with the mission pool after allocation
   {
     Strategy allocPart = strat_;
     Features f2 = features();
@@ -508,8 +488,6 @@ void Simulator::planCycle(int day) {
   if (paretoFailDay_.size() < w_.missions.size()) paretoFailDay_.resize(w_.missions.size(), -100);
   for (size_t m = 0; m < w_.missions.size(); ++m) {
     Mission& M = w_.missions[m];
-    // a mission whose Pareto search found nothing is retried every 3rd day, not every cycle
-    // (the search is the most expensive per-mission step on 100k-node galaxies)
     if (M.active() && M.release <= now && M.priority >= 5 && M.fixedPath.empty() && M.source == MissionSource::Input &&
         day - paretoFailDay_[m] >= 3)
       if (!assignParetoPath(w_, router_, static_cast<int>(m), sched_.config().zOnTime)) paretoFailDay_[m] = day;
@@ -517,28 +495,20 @@ void Simulator::planCycle(int day) {
   sched_.syncWithWorld();
   const std::vector<int> active = sched_.activeMissions();
   {
-    // candidate lists for unassigned missions (and any whose list is empty); assigned missions keep
-    // theirs, which bounds this step by the number of new missions instead of the whole pool
     std::vector<int> need;
     for (int m : active)
       if (sched_.solution().shipOf[m] < 0 || sched_.candidates(m).empty()) need.push_back(m);
-    // greedy regimes try missions one at a time in priority order and usually stop on the work
-    // cap: build their lists lazily. Regret insertion compares all missions, so it needs them all.
     bool lazy = strat_.sched == SchedMethod::GreedyPruneALNS || strat_.sched == SchedMethod::LocalRepair ||
                 strat_.sched == SchedMethod::Greedy;
     sched_.beginCandidateEpoch(lazy);
     if (lazy) {
-      for (int m : need) sched_.clearCandidates(m);  // stale lists must not survive into this cycle
+      for (int m : need) sched_.clearCandidates(m);
     } else {
       sched_.buildCandidates(need);
     }
   }
-  const Counters work0 = counters();  // for the CHRONOS_DIAG work breakdown below
+  const Counters work0 = counters();
   Timer ts;
-  // guard: 2x the nominal budget, but never more than this cycle's fair share of what is left.
-  // The share must also pay for what this cycle already spent (prediction, allocation, Pareto
-  // paths, candidate lists) and for today's event repairs, which run after planning: on 100k-node
-  // galaxies those were ~40 % of a day and pushed tight runs past the time limit.
   double share = budget_.cycleBudgetMs(f.cyclesLeft);
   double expectReplan = 0;
   {
@@ -553,14 +523,12 @@ void Simulator::planCycle(int day) {
     double avg = n ? sum / n : strat_.replanBoxMs;
     expectReplan = std::min(0.5 * share, avg * today);
   }
-  // only when the run is behind its pace (the previous day overspent its share): at normal budgets
-  // the work cap already bounds scheduling, and trimming it there costs quality (large: -1 point)
   double schedRoom = INF;
   if (lastDayMs_ > 1.05 * share) schedRoom = std::max(0.1 * share, 0.9 * share - expectReplan - cycleTimer.ms());
   Deadline sdl = Deadline::inMs(std::min({2.0 * strat_.schedBudgetMs, 0.8 * share, schedRoom})).earlier(budget_.hard());
   std::vector<int> un = sched_.unassigned();
   std::vector<ConvergencePoint>* trace = day == 0 ? &convergence_ : nullptr;
-  sched_.setWorkCap(strat_.schedBudgetMs * WORK_UNITS_PER_MS);  // deterministic stage budget
+  sched_.setWorkCap(strat_.schedBudgetMs * WORK_UNITS_PER_MS);
   int64_t iters = 0;
   switch (strat_.sched) {
     case SchedMethod::BranchAndBound:
@@ -582,15 +550,15 @@ void Simulator::planCycle(int day) {
       sched_.insertGreedy(un, sdl);
       if (cfg_.useALNS) {
         iters = sched_.iterationsForBudget(0.5 * strat_.schedBudgetMs, active.size());
-        iters = sched_.runALNS(iters, sdl, nullptr, trace);  // and bounded by the work cap
+        iters = sched_.runALNS(iters, sdl, nullptr, trace);
       }
       break;
-    default:  // RegretALNS
+    default:
       if (cfg_.useRegret) sched_.insertRegret(un, 2, sdl);
       else sched_.insertGreedy(un, sdl);
       if (cfg_.useALNS) {
         iters = sched_.iterationsForBudget(0.8 * strat_.schedBudgetMs, active.size());
-        iters = sched_.runALNS(iters, sdl, nullptr, trace);  // and bounded by the work cap
+        iters = sched_.runALNS(iters, sdl, nullptr, trace);
       }
       if (cfg_.useLocalSearch) sched_.localSearch(sdl, nullptr);
       break;
@@ -600,7 +568,6 @@ void Simulator::planCycle(int day) {
   cr.alnsIters = iters;
   stats_.alnsIterations += iters;
   cr.schedMs = ts.ms();
-  // 5) validation + plan extraction + dependency index
   ValidationReport rep = sched_.validate();
   cr.hardViolations = rep.hardViolations;
   cr.late = rep.lateMissions;
@@ -608,7 +575,6 @@ void Simulator::planCycle(int day) {
   sched_.extractPlans(nullptr);
   dep_.indexAll(w_);
   if (std::getenv("CHRONOS_DIAG")) {
-    // diagnostics: where this cycle's scheduling work went (stderr; off unless CHRONOS_DIAG is set)
     const Counters& c = counters();
     auto d = [](uint64_t a, uint64_t b) { return static_cast<unsigned long long>(a - b); };
     std::fprintf(stderr,
@@ -627,14 +593,10 @@ void Simulator::planCycle(int day) {
   cr.assigned = sched_.assignedCount();
   cr.cost = sched_.total();
   cycles_.push_back(cr);
-  // 6) infrastructure: initial plan on day 0 (60% of the budget, rest kept for event-triggered re-runs)
   if (day == 0) {
     initialBudget_ = w_.budget;
     runInfrastructure(nullptr, "initial", 0.6);
   }
-  // growth round: on day 2 the event reserve is released down to 10% of the initial budget. Money
-  // left at the end of the horizon scores nothing, while every facility that completes before the
-  // end adds to the growth/science/security terms; day 2 still leaves time for the longest builds.
   if (day == 2 && w_.budget > 0.1 * initialBudget_) {
     double share = (w_.budget - 0.1 * initialBudget_) / w_.budget;
     runInfrastructure(nullptr, "growth", share);
@@ -644,7 +606,6 @@ void Simulator::planCycle(int day) {
                  cr.active, cr.assigned, cr.shipments, cr.strategy.c_str(), cr.schedMs, cr.allocMs, cr.cost);
 }
 
-// ------------------------------------------------------------------ main loop
 Statistics Simulator::run() {
   clock_.reset();
   counters().reset();
@@ -652,7 +613,6 @@ Statistics Simulator::run() {
   stats_ = Statistics();
   stats_.replanMode = replanModeName(cfg_.replanMode);
   stats_.loadMs = cfg_.loadMs;
-  // setup
   router_.setAlgo(cfg_.routing);
   router_.alt().setLandmarkCount(MetaSelector::landmarkCount(w_.graph.numNodes(), cfg_.memMB));
   size_t cacheCap = static_cast<size_t>(std::min(500000.0, std::max(10000.0, cfg_.memMB * 1e6 * 0.10 / 600.0)));
@@ -666,7 +626,6 @@ Statistics Simulator::run() {
   }
   infra_.setScoreReference(prodValueStart_, techStart_, days);
   lostPop_.assign(w_.planets.size(), 0.0);
-  // chunk input missions larger than the biggest capable ship (merged into the mission pool)
   {
     size_t n0 = w_.missions.size();
     for (size_t m = 0; m < n0; ++m) {
@@ -692,11 +651,9 @@ Statistics Simulator::run() {
   queuePos_ = 0;
   Timer lt;
   if (cfg_.routing == RouteAlgo::ALT) {
-    router_.setBoundsEnabled(true);  // ALT lower bounds are used for pruning in every mode
+    router_.setBoundsEnabled(true);
     router_.ensureAlt(PROFILE_CARGO);
     router_.ensureAlt(PROFILE_TIME);
-    // meta-layer routing race on 32 seeded queries: deterministic work = settled nodes, with the
-    // per-node ALT overhead (2 table lookups per landmark) folded in
     Rng prng(cfg_.seed ^ 0xA17ULL);
     int V = w_.graph.numNodes();
     double altW = 0, biW = 0;
@@ -719,7 +676,7 @@ Statistics Simulator::run() {
   stats_.landmarkMs = lt.ms();
   int day = 0;
   for (; day < days; ++day) {
-    if (budget_.remainingMs() < budget_.reserveMs()) break;  // hard guard: keep the incumbent, stop
+    if (budget_.remainingMs() < budget_.reserveMs()) break;
     Timer dayTimer;
     double t0 = day * HOURS_PER_DAY, t1 = t0 + HOURS_PER_DAY;
     w_.now = t0;
@@ -744,7 +701,6 @@ Statistics Simulator::run() {
         Features fe = features();
         fe.eventSeverity = ev.severity;
         Strategy se = meta_.choose(fe, budget_, SchedMethod::Auto);
-        // urgent event (severity >= 0.8 with a mission due within 12 h): local repair with a tight box
         replan_.setTimeBoxMs(se.sched == SchedMethod::LocalRepair ? 0.5 * strat_.replanBoxMs : strat_.replanBoxMs);
       }
       replan_.setFullIterations(sched_.iterationsForBudget(strat_.replanBoxMs * 10, sched_.activeMissions().size()));
@@ -815,7 +771,7 @@ void Simulator::finalizeStats() {
       case MissionStatus::Cancelled:
         S.missionsCancelled++;
         break;
-      default:  // pending / assigned / in flight at the end
+      default:
         if (M.release <= endTime && M.deadline < endTime) {
           S.missionsExpired++;
           S.missionsFailed++;
@@ -846,8 +802,6 @@ void Simulator::finalizeStats() {
   S.dominatedShips = C.dominatedShips;
   S.bnbNodes = C.bnbNodes;
   S.altRebuilds = C.altRebuilds;
-  // naive baseline = plain Dijkstra (measured on sampled queries) + all ship-mission slots
-  // for every insertion request (counted) + a full regret re-insertion per event (counted)
   double ratio = C.samples > 0 && C.sampleActual > 0 ? C.sampleNaive / C.sampleActual : 1.0;
   S.naiveRoutingRatio = ratio;
   double routingNaive = static_cast<double>(C.routingSettled) * ratio;
@@ -869,7 +823,6 @@ void Simulator::finalizeStats() {
   S.totalExecMs = cfg_.loadMs + clock_.ms();
   S.peakMemoryMB = peakMemoryMB();
   S.schedulerUsed = cycles_.empty() ? "none" : cycles_.back().strategy;
-  // score inputs
   double popNow = 0, techEnd = 0, prodEnd = 0;
   int colonies = 0, established = 0;
   for (int p = 0; p < w_.numPlanets(); ++p) {
@@ -914,7 +867,6 @@ void Simulator::finalizeStats() {
   S.populationSurvivalRate = score_.populationSurvival;
 }
 
-// ------------------------------------------------------------------ outputs
 static std::string statsToJson(const Statistics& S) {
   std::ostringstream o;
   auto num = [&](const char* k, double v, bool last = false) {
@@ -982,7 +934,6 @@ void Simulator::writeOutputs(const std::string& dir) const {
   const World& w = w_;
   auto P = [&](NodeId v) { return v >= 0 && v < w.numPlanets() ? w.planets[v].extId : -1; };
   auto Sh = [&](int s) { return s >= 0 && s < static_cast<int>(w.ships.size()) ? w.ships[s].extId : -1; };
-  // 2) spacecraft assignments
   {
     std::ostringstream o;
     o << "ship_id,mission_id,seq_index,planned_start_h,planned_depart_h,planned_arrive_h,actual_depart_h,"
@@ -997,7 +948,6 @@ void Simulator::writeOutputs(const std::string& dir) const {
     }
     writeTextFile(joinPath(dir, "spacecraft_assignments.csv"), o.str());
   }
-  // 3) resource allocation plan
   {
     std::ostringstream o;
     o << "day,shipment_id,resource,from_planet,to_planet,amount,unit_cost,deadline_h,path_time_h,path_sigma_h,active\n";
@@ -1009,7 +959,6 @@ void Simulator::writeOutputs(const std::string& dir) const {
     }
     writeTextFile(joinPath(dir, "resource_allocation.csv"), o.str());
   }
-  // 4) mission schedule
   {
     std::ostringstream o;
     o << "mission_id,source,origin,destination,resource,amount,release_h,deadline_h,priority,importance,ship_id,"
@@ -1028,7 +977,6 @@ void Simulator::writeOutputs(const std::string& dir) const {
     }
     writeTextFile(joinPath(dir, "mission_schedule.csv"), o.str());
   }
-  // 5) route selections
   {
     std::ostringstream o;
     o << "mission_id,leg,profile,algorithm,nodes,distance,fuel,time_mean_h,time_sigma_h,risk,reliability,refuel_stops\n";
@@ -1051,7 +999,6 @@ void Simulator::writeOutputs(const std::string& dir) const {
     }
     writeTextFile(joinPath(dir, "route_selections.csv"), o.str());
   }
-  // 6) infrastructure decisions
   {
     std::ostringstream o;
     o << "option_id,planet,type,level,cost,start_h,complete_h,value,method,trigger,built\n";
@@ -1063,7 +1010,6 @@ void Simulator::writeOutputs(const std::string& dir) const {
     }
     writeTextFile(joinPath(dir, "infrastructure_decisions.csv"), o.str());
   }
-  // 7) predicted shortages
   {
     std::ostringstream o;
     o << "day,planet,resource,stock,net_rate_per_day,time_to_shortage_h,time_to_overflow_h,lead_time_h,"
@@ -1077,7 +1023,6 @@ void Simulator::writeOutputs(const std::string& dir) const {
     }
     writeTextFile(joinPath(dir, "predicted_shortages.csv"), o.str());
   }
-  // 8) re-planning log
   {
     std::ostringstream o;
     o << "event_index,time_h,type,target,mode,invalid,created,cancelled,removed,reinserted,unchanged,active,ms,"
@@ -1090,10 +1035,8 @@ void Simulator::writeOutputs(const std::string& dir) const {
         << r.note << '\n';
     writeTextFile(joinPath(dir, "replanning_log.csv"), o.str());
   }
-  // 9) score, 10) statistics
   writeTextFile(joinPath(dir, "score.json"), scoreToJson(score_));
   writeTextFile(joinPath(dir, "stats.json"), statsToJson(stats_));
-  // extras: per-cycle meta decisions and ALNS convergence
   {
     std::ostringstream o;
     o << "day,strategy,active,created,assigned,shipments,predicted,alns_iters,alloc_ms,sched_ms,infra_ms,cost,"
@@ -1110,7 +1053,6 @@ void Simulator::writeOutputs(const std::string& dir) const {
       cv << fmtDouble(p.ms, 3) << ',' << p.iter << ',' << fmtDouble(p.best, 3) << ',' << fmtDouble(p.current, 3) << '\n';
     writeTextFile(joinPath(dir, "convergence.csv"), cv.str());
   }
-  // 1) civilization plan (human-readable summary of every decision layer)
   {
     std::ostringstream o;
     o << "# Civilization Plan\n\n";
@@ -1143,4 +1085,4 @@ void Simulator::writeOutputs(const std::string& dir) const {
   }
 }
 
-}  // namespace chronos
+}

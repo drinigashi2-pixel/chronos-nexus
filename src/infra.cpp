@@ -1,6 +1,3 @@
-// infra.cpp - multiple-choice knapsack for construction decisions.
-// prune O(n log n); DP O(n*B) time, O(G*B) bytes; greedy O(n log n) + LS O(passes*k*c);
-// B&B exponential worst case with fractional bound, used for small instances / certification.
 #include "chronos/infra.hpp"
 
 #include <functional>
@@ -30,8 +27,8 @@ double InfraPlanner::optionValue(const FacilityOption& f, double horizonDays) co
     if (imp == 0) continue;
     double net = P.netRate(r);
     if (imp > 0) {
-      double covered = std::min(imp, std::max(0.0, -net));  // closes an existing deficit: full value
-      double surplus = imp - covered;                         // extra production: export value only
+      double covered = std::min(imp, std::max(0.0, -net));
+      double surplus = imp - covered;
       v += RESOURCE_IMPORTANCE[r] * (covered + 0.25 * surplus) * Heff;
     } else {
       v += RESOURCE_IMPORTANCE[r] * imp * Heff;
@@ -44,13 +41,9 @@ double InfraPlanner::optionValue(const FacilityOption& f, double horizonDays) co
   v += 10.0 * f.strategicValue * Heff / horizonDays;
   v *= P.strategic;
   if (valuePerPoint_ > 0) {
-    // Direct score terms (score.cpp): both are measured on end-of-run rates, so an option counts
-    // in full once it completes before the end (Heff > 0), independent of when.
-    //   EG = clamp(dProd / (0.25 prodStart)) * 12 points, prod = sum importance * production rate
-    //   SP = clamp(dTech / (0.10 techStart)) * 10 points, tech = sum tech * strategic
     double dProd = RESOURCE_IMPORTANCE[E] * std::max(0.0, f.energyImpact);
     for (int r = 0; r < NUM_RESOURCES; ++r) dProd += RESOURCE_IMPORTANCE[r] * std::max(0.0, f.resourceImpact[r]);
-    double dStrat = 0.01 * f.strategicValue;  // completion raises the planet's strategic weight
+    double dStrat = 0.01 * f.strategicValue;
     double dTech = P.tech * dStrat;
     if (f.type == static_cast<int>(FacilityType::ResearchStation)) dTech += 0.5 * f.level * (P.strategic + dStrat);
     double pts = 0;
@@ -64,9 +57,6 @@ double InfraPlanner::optionValue(const FacilityOption& f, double horizonDays) co
 void InfraPlanner::refreshScoreState() {
   valuePerPoint_ = 0;
   if (days_ <= 0 || (prodStart_ <= 0 && techStart_ <= 0)) return;
-  // exchange rate: resource security is worth 20 points over sum importance * demand unit-days,
-  // and the deficit terms above are importance-weighted unit-days, so one point is
-  // (weighted demand per day * days) / 20 value units
   double demandPerDay = 0, prodNow = 0, techNow = 0;
   const int E = static_cast<int>(Resource::Energy);
   for (const auto& P : w_.planets) {
@@ -77,7 +67,7 @@ void InfraPlanner::refreshScoreState() {
     }
     techNow += P.tech * P.strategic;
   }
-  for (const auto& f : w_.facilities) {  // committed but not yet completed
+  for (const auto& f : w_.facilities) {
     if (!f.started || f.built || f.planet < 0 || f.planet >= w_.numPlanets()) continue;
     const Planet& P = w_.planets[f.planet];
     prodNow += RESOURCE_IMPORTANCE[E] * std::max(0.0, f.energyImpact);
@@ -101,7 +91,7 @@ std::vector<InfraItem> InfraPlanner::prune(const std::vector<InfraItem>& items, 
     });
     double bestV = -1;
     for (const auto& it : v) {
-      if (it.value <= bestV) continue;  // dominated: costs at least as much, worth no more
+      if (it.value <= bestV) continue;
       bestV = it.value;
       out.push_back(it);
     }
@@ -181,7 +171,6 @@ InfraResult InfraPlanner::solveGreedy(const std::vector<InfraItem>& items, doubl
   InfraResult res;
   res.method = InfraMethod::Greedy;
   res.candidates = static_cast<int>(items.size());
-  // upper convex hull per group (LP-dominance), starting from the empty choice (0,0)
   std::map<int, std::vector<int>> groups;
   for (size_t i = 0; i < items.size(); ++i)
     if (items[i].cost <= budget + 1e-9 && items[i].value > 0) groups[items[i].group].push_back(static_cast<int>(i));
@@ -199,7 +188,6 @@ InfraResult InfraPlanner::solveGreedy(const std::vector<InfraItem>& items, doubl
     for (int i : v) {
       if (items[i].value <= lv) continue;
       while (!h.empty()) {
-        // remove last hull point if it lies below the segment (prev -> i)
         double pc = h.size() >= 2 ? items[h[h.size() - 2]].cost : 0.0;
         double pv = h.size() >= 2 ? items[h[h.size() - 2]].value : 0.0;
         double mc = items[h.back()].cost, mv = items[h.back()].value;
@@ -215,8 +203,8 @@ InfraResult InfraPlanner::solveGreedy(const std::vector<InfraItem>& items, doubl
     (void)lc;
     hulls.push_back(h);
   }
-  std::vector<int> level(hulls.size(), 0);  // number of hull steps taken per group
-  using HItem = std::pair<double, int>;    // incremental efficiency, group
+  std::vector<int> level(hulls.size(), 0);
+  using HItem = std::pair<double, int>;
   std::priority_queue<HItem> heap;
   auto incr = [&](int g, double& dc, double& dv) {
     int k = level[g];
@@ -237,7 +225,7 @@ InfraResult InfraPlanner::solveGreedy(const std::vector<InfraItem>& items, doubl
     double dc, dv;
     incr(g, dc, dv);
     counters().candidatesEvaluated++;
-    if (spent + dc > budget + 1e-9) continue;  // this upgrade does not fit: group frozen
+    if (spent + dc > budget + 1e-9) continue;
     spent += dc;
     value += dv;
     level[g]++;
@@ -246,10 +234,9 @@ InfraResult InfraPlanner::solveGreedy(const std::vector<InfraItem>& items, doubl
       heap.push({dc > 1e-12 ? dv / dc : INF, g});
     }
   }
-  std::vector<int> chosenOf(hulls.size(), -1);  // item index chosen in each group
+  std::vector<int> chosenOf(hulls.size(), -1);
   for (size_t g = 0; g < hulls.size(); ++g)
     if (level[g] > 0) chosenOf[g] = hulls[g][level[g] - 1];
-  // best single item fix (guarantees >= OPT/2 together with the hull greedy)
   int bestSingle = -1;
   for (size_t i = 0; i < items.size(); ++i)
     if (items[i].cost <= budget + 1e-9 && (bestSingle < 0 || items[i].value > items[bestSingle].value))
@@ -265,7 +252,6 @@ InfraResult InfraPlanner::solveGreedy(const std::vector<InfraItem>& items, doubl
     spent = items[bestSingle].cost;
     value = items[bestSingle].value;
   }
-  // swap / fill local search over the most efficient unchosen options
   if (localSearch) {
     std::vector<int> pool;
     for (size_t i = 0; i < items.size(); ++i)
@@ -281,7 +267,6 @@ InfraResult InfraPlanner::solveGreedy(const std::vector<InfraItem>& items, doubl
         int cur = chosenOf[gj];
         if (cur == j) continue;
         double curC = cur >= 0 ? items[cur].cost : 0, curV = cur >= 0 ? items[cur].value : 0;
-        // (a) replace the option in j's own group (or fill an empty group)
         if (spent - curC + items[j].cost <= budget + 1e-9 && items[j].value > curV + 1e-12) {
           spent += items[j].cost - curC;
           value += items[j].value - curV;
@@ -290,7 +275,6 @@ InfraResult InfraPlanner::solveGreedy(const std::vector<InfraItem>& items, doubl
           continue;
         }
         if (cur >= 0) continue;
-        // (b) swap out one chosen option of another group
         for (size_t g = 0; g < chosenOf.size(); ++g) {
           int o = chosenOf[g];
           if (o < 0) continue;
@@ -337,7 +321,6 @@ InfraResult InfraPlanner::solveBnB(const std::vector<InfraItem>& items, double b
   double bestV = 0;
   uint64_t nodes = 0;
   bool aborted = false;
-  // fractional knapsack bound over the remaining items (group constraints relaxed)
   auto bound = [&](size_t k, double cap, double val) {
     for (size_t i = k; i < ord.size(); ++i) {
       const auto& it = items[ord[i]];
@@ -412,7 +395,7 @@ InfraResult InfraPlanner::plan(const std::vector<int>& optionIds, double budget,
   if (use == InfraMethod::DP) r = solveDP(pruned, budget);
   else if (use == InfraMethod::BranchAndBound) r = solveBnB(pruned, budget);
   else r = solveGreedy(pruned, budget, true);
-  for (auto& c : r.chosen) c = pruned[c].id;  // map to option indices
+  for (auto& c : r.chosen) c = pruned[c].id;
   r.candidates = static_cast<int>(items.size());
   r.afterPruning = static_cast<int>(pruned.size());
   r.method = use;
@@ -420,4 +403,4 @@ InfraResult InfraPlanner::plan(const std::vector<int>& optionIds, double budget,
   return r;
 }
 
-}  // namespace chronos
+}

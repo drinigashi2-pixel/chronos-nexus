@@ -1,18 +1,3 @@
-// scheduler.hpp - mission scheduling: which ship, departure time, route, delay/priority.
-//
-// Model: each ship executes an ordered sequence of missions; a mission is an empty
-// leg (ship location -> origin), load, loaded leg (origin -> destination), unload.
-// Cargo of one mission at a time (missions larger than a ship are chunked upstream).
-//
-// Main solver: ALNS with simulated-annealing acceptance.
-//   construction: regret-2 insertion (lazy max-heap of regrets)
-//   destroy: random | worst-cost | Shaw-related | deadline-urgent | dependency-guided
-//   repair: greedy | regret-2 | regret-3 (beam-limited insertion positions)
-//   adaptive roulette-wheel operator weights (segment-based scores)
-//   polish: relocate, swap, 2-opt* (tail exchange)
-// Per-iteration cost: O(q * K * P * L) evaluations (q removed, K candidate ships,
-// P beam positions, L sequence length); each evaluation reuses cached routes.
-// Baselines: greedy-only, plain GA (permutation + decoder), SA-only, exact B&B (<= ~12 missions).
 #pragma once
 #include <string>
 #include <tuple>
@@ -25,25 +10,21 @@ namespace chronos {
 
 enum class SchedMethod : uint8_t { Auto = 0, Greedy, RegretALNS, LocalRepair, GreedyPruneALNS, GA, SA, BranchAndBound };
 const char* schedMethodName(SchedMethod m);
-SchedMethod schedMethodFromString(const std::string& s);  // Auto if unknown
+SchedMethod schedMethodFromString(const std::string& s);
 
 struct SchedulerConfig {
-  int kNearest = 12;         // candidate ships per mission
-  int beam = 2;              // insertion positions around the deadline rank (+ append)
-  double maxLateH = 72;      // ALT deadline pruning allowance
-  bool usePruning = true;    // K-nearest + LB + dominance pruning (false = all ship-mission pairs)
-  bool appendOnly = false;   // very large instances: only try appending to a ship's sequence
-  int regretBatch = 400;     // regret insertion processes missions in deadline-ordered batches (anytime)
-  double wLate = 2.0;        // cost per hour late, times priority*importance
-  double wChance = 4.0;      // chance-constraint violation cost per hour of missing slack
-  double rejectFactor = 4.0; // reject penalty = value * rejectFactor
-  double zOnTime = 1.2816;   // P(on time) >= 0.9 for priority >= 4
+  int kNearest = 12;
+  int beam = 2;
+  double maxLateH = 72;
+  bool usePruning = true;
+  bool appendOnly = false;
+  int regretBatch = 400;
+  double wLate = 2.0;
+  double wChance = 4.0;
+  double rejectFactor = 4.0;
+  double zOnTime = 1.2816;
   double loadH = 1, unloadH = 1, refuelH = 2, refuelCost = 20;
-  double emptyLegFactor = 0.5;  // empty legs are cheaper than loaded legs
-  // Planning-only weight on the empty leg (the executed cost still uses emptyLegFactor). Empty
-  // repositioning costs fuel and ship-hours that the transport-cost and energy score terms count
-  // against a dedicated round trip; weighting it 3x when choosing ships/positions measurably
-  // shortens empty legs (tuned on 3 seeds x small/medium/large, mean +0.1 to +0.6 points).
+  double emptyLegFactor = 0.5;
   double emptyLegPlanWeight = 3.0;
   int gaPopulation = 24;
   int destroyMin = 2, destroyMax = 40;
@@ -58,9 +39,9 @@ struct MissionEval {
   double cost = 0, travelCost = 0, latePen = 0, chancePen = 0, failPen = 0, failP = 0;
   bool feasible = true;
   int profile = 0;
-  std::vector<EdgeId> emptyPath, loadedPath;  // filled only when details are requested
-  std::vector<NodeId> refuels;  // refuel stops in travel order
-  int refuelSplit = 0;          // refuels[0..split) belong to the empty leg
+  std::vector<EdgeId> emptyPath, loadedPath;
+  std::vector<NodeId> refuels;
+  int refuelSplit = 0;
   double dist = 0, fuel = 0, risk = 0, reliability = 1;
 };
 struct ShipEval {
@@ -70,10 +51,10 @@ struct ShipEval {
 };
 
 struct Solution {
-  std::vector<std::vector<int>> seq;  // per ship: global mission ids in execution order
-  std::vector<int> shipOf;            // per mission: ship or -1
-  std::vector<double> shipCost;       // evaluated cost per ship
-  double total = 0;                   // sum shipCost + reject penalties of unassigned active missions
+  std::vector<std::vector<int>> seq;
+  std::vector<int> shipOf;
+  std::vector<double> shipCost;
+  double total = 0;
 };
 
 struct ValidationReport {
@@ -96,59 +77,45 @@ class Scheduler {
   void setNow(double now) { now_ = now; }
   double now() const { return now_; }
 
-  // ---- active set: missions with Pending/Assigned status that are schedulable now
-  void syncWithWorld();                                // O(M)
-  void restrictShips(const std::vector<int>& ships);   // empty = all alive ships
-  void activate(const std::vector<int>& missions);     // new missions become schedulable, O(k)
-  void deactivate(const std::vector<int>& missions);   // cancelled missions leave the pool, O(k + active)
-  void refreshShip(int s);                             // re-evaluate one ship after an external change
+  void syncWithWorld();
+  void restrictShips(const std::vector<int>& ships);
+  void activate(const std::vector<int>& missions);
+  void deactivate(const std::vector<int>& missions);
+  void refreshShip(int s);
   const std::vector<int>& activeMissions() const { return active_; }
   bool isActive(int m) const { return m >= 0 && m < static_cast<int>(isActive_.size()) && isActive_[m]; }
   std::vector<int> unassigned() const;
   bool shipEnabled(int s) const;
 
-  // ---- candidate generation (K-nearest ships by spatial grid, capability/capacity/fuel
-  //      filters, ALT deadline lower bound pruning, ship dominance)
   void buildCandidates(const std::vector<int>& missions);
-  // Fuel-constrained leg, first attempt: the best route a -> b with the tank filled at the current
-  // node whenever the next edge needs more fuel than is left (refuel nodes only). Feasible by
-  // construction or not found; the exact label search (Router::routeFuel) is the fallback.
   Path refuelAlongRoute(NodeId a, NodeId b, int profile, double minCap, double fuelStart, double fuelCap);
   const std::vector<int>& candidates(int m) const;
-  // Candidate epochs. Eager (default): buildCandidates() is called for every mission that needs a
-  // list. Lazy: lists are built on first use in bestInsertion() within the epoch, so a cycle that
-  // can only insert a few thousand of 40k waiting missions does not route all 40k (extreme).
   void beginCandidateEpoch(bool lazy);
   void ensureCandidates(int m);
   void clearCandidates(int m) {
     if (m >= 0 && m < static_cast<int>(cand_.size())) cand_[m].clear();
   }
 
-  // ---- construction heuristics
   void insertGreedy(const std::vector<int>& missions, const Deadline& dl);
   void insertRegret(const std::vector<int>& missions, int k, const Deadline& dl);
 
-  // ---- improvement
-  // scope != nullptr restricts destroy operators to that mission set (incremental re-planning).
   int64_t runALNS(int64_t iterations, const Deadline& dl, const std::vector<int>* scope,
                   std::vector<ConvergencePoint>* trace);
   int localSearch(const Deadline& dl, const std::vector<int>* scope);
   void solveGA(int generations, const Deadline& dl, std::vector<ConvergencePoint>* trace);
   void solveSA(int64_t iterations, const Deadline& dl, std::vector<ConvergencePoint>* trace);
-  bool solveBranchAndBound(uint64_t nodeLimit, const Deadline& dl);  // true = proved optimal
-  int repairInvalid(const Deadline& dl);  // remove hard-infeasible missions and re-insert
+  bool solveBranchAndBound(uint64_t nodeLimit, const Deadline& dl);
+  int repairInvalid(const Deadline& dl);
 
-  // ---- modification (re-planning)
-  std::vector<int> remove(const std::vector<int>& missions);  // returns the ones that were assigned
+  std::vector<int> remove(const std::vector<int>& missions);
   void unassignAll();
 
-  // ---- evaluation / output
   double evaluateShip(int s, const std::vector<int>& seq, ShipEval* out);
   double rejectPenalty(int m) const;
   double total() const { return sol_.total; }
   double recomputeTotal();
   ValidationReport validate();
-  void extractPlans(const std::vector<int>* ships);  // write MissionPlan for ships (null = all)
+  void extractPlans(const std::vector<int>* ships);
   int profileFor(int m) const;
   std::vector<int> related(const std::vector<int>& seeds, int count, const std::vector<int>* scope);
   const Solution& solution() const { return sol_; }
@@ -159,7 +126,6 @@ class Scheduler {
     fuelIndex_.clear();
     fuelPaths_.clear();
   }
-  // Deterministic work cap (search states counted from now on); 0 = unlimited.
   void setWorkCap(double states) {
     workCap_ = states;
     workStart_ = static_cast<double>(counters().statesExplored);
@@ -196,14 +162,13 @@ class Scheduler {
   void touch(int s);
   void beginUndo();
   void rollback();
-  void setSequence(int s, const std::vector<int>& seq);  // pairs must preserve the assigned set
+  void setSequence(int s, const std::vector<int>& seq);
   void recomputeSlots();
   double relatedness(int a, int b) const;
   void startSnapshots();
   void captureBest();
   void restoreBest();
   void stopSnapshots();
-  // ALNS operators
   std::vector<int> destroy(int op, int q, const std::vector<int>& pool);
   void repairOp(int op, std::vector<int>& removed);
   double missionContribution(int m);
@@ -218,7 +183,7 @@ class Scheduler {
   std::vector<int> active_;
   std::vector<char> isActive_;
   std::vector<std::vector<int>> cand_;
-  std::vector<uint32_t> candStamp_;  // epoch in which cand_[m] was last built
+  std::vector<uint32_t> candStamp_;
   uint32_t candEpoch_ = 1;
   bool lazyCand_ = false;
   SpatialGrid2D grid_;
@@ -227,7 +192,6 @@ class Scheduler {
   std::vector<char> shipMask_;
   bool restricted_ = false;
   uint64_t evals_ = 0;
-  // undo log
   std::vector<std::pair<int, std::vector<int>>> undoSeq_;
   std::vector<std::pair<int, double>> undoCost_;
   std::vector<std::pair<int, int>> undoShipOf_;
@@ -235,25 +199,22 @@ class Scheduler {
   uint32_t stamp_ = 1;
   double undoTotal_ = 0;
   bool recording_ = false;
-  // ALNS adaptive weights
   std::vector<double> dW_, rW_, dS_, rS_;
   std::vector<int> dN_, rN_;
   std::vector<uint8_t> refuelMask_;
-  FlatIndex fuelIndex_;          // fuel-leg memo: key -> slot in fuelPaths_
+  FlatIndex fuelIndex_;
   std::vector<Path> fuelPaths_;
   std::vector<int> tmp_;
   double workCap_ = 0, workStart_ = 0;
-  std::vector<int> unassignedLog_;    // missions unassigned since the last plan extraction
-  double slots_ = 0, undoSlots_ = 0;  // sum over enabled ships of (len+1): naive insertion slots
-  double scale_ = 1;                  // galaxy extent (Shaw relatedness normalisation)
+  std::vector<int> unassignedLog_;
+  double slots_ = 0, undoSlots_ = 0;
+  double scale_ = 1;
   std::vector<char> poolFlag_;
-  // best-solution snapshots (copy-on-write per touched ship)
   bool snapOn_ = false;
   double bestTotal_ = INF;
   std::unordered_map<int, std::pair<std::vector<int>, double>> snap_;
   std::vector<int> dirty_;
   std::vector<char> dirtyFlag_;
-  // B&B state
   std::vector<int> bnbOrder_, bnbShips_;
   std::vector<double> bnbMin_;
   std::vector<double> bnbSuffix_, bnbSR_;
@@ -264,4 +225,4 @@ class Scheduler {
   bool bnbAborted_ = false;
 };
 
-}  // namespace chronos
+}

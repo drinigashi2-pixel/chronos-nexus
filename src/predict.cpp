@@ -1,5 +1,3 @@
-// predict.cpp - lazy min-heap of (planet, resource) shortage times.
-// rebuild O(PR log PR); update(planet) O(R log n); upcoming O(k log n).
 #include "chronos/predict.hpp"
 
 namespace chronos {
@@ -71,7 +69,7 @@ std::vector<ShortagePrediction> Predictor::upcoming(double now, double horizonH)
   while (!heap_.empty() && heap_.top().t <= now + horizonH) {
     Entry e = heap_.top();
     heap_.pop();
-    if (e.ver != ver_[e.key] || e.t != shortAt_[e.key]) continue;  // stale (lazy deletion)
+    if (e.ver != ver_[e.key] || e.t != shortAt_[e.key]) continue;
     keep.push_back(e);
     int p = e.key / NUM_RESOURCES, r = e.key % NUM_RESOURCES;
     const Planet& P = w_.planets[p];
@@ -91,4 +89,4 @@ std::vector<ShortagePrediction> Predictor::upcoming(double now, double horizonH)
   return out;
 }
 
-}  // namespace chronos
+}

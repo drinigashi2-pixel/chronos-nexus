@@ -1,5 +1,3 @@
-// test_flow.cpp - min-cost flow vs brute force / reference SSP, conservation, warm-start repair,
-// allocator sanity.
 #include "chronos/flow.hpp"
 #include "test_util.hpp"
 
@@ -31,7 +29,6 @@ Transport randomTransport(Rng& rng) {
   return t;
 }
 
-// exhaustive search over integer transport flows
 int64_t bruteForce(const Transport& t) {
   int64_t best = std::numeric_limits<int64_t>::max();
   std::vector<int> x(t.S * t.D, 0);
@@ -83,12 +80,11 @@ void build(const Transport& tr, Built& b) {
   for (int i = 0; i < tr.S; ++i)
     for (int j = 0; j < tr.D; ++j) b.arc[i][j] = b.mcf.addArc(sn[i], dn[j], tr.cap[i][j], tr.cost[i][j]);
   for (int j = 0; j < tr.D; ++j) {
-    b.mcf.addArc(b.s, dn[j], tr.demand[j], tr.penalty[j]);  // shortage arc
+    b.mcf.addArc(b.s, dn[j], tr.demand[j], tr.penalty[j]);
     b.mcf.addArc(dn[j], b.t, tr.demand[j], 0);
   }
 }
 
-// reference: unit-augmenting successive shortest paths with Bellman-Ford (no potentials)
 int64_t referenceMinCost(int n, const std::vector<std::array<int64_t, 4>>& arcs, int s, int t, int64_t& flowOut) {
   struct A {
     int to;
@@ -126,7 +122,7 @@ int64_t referenceMinCost(int n, const std::vector<std::array<int64_t, 4>>& arcs,
   flowOut = flow;
   return cost;
 }
-}  // namespace
+}
 
 TEST(flow_matches_brute_force_on_tiny_transport) {
   Rng rng(17);
@@ -137,7 +133,7 @@ TEST(flow_matches_brute_force_on_tiny_transport) {
     auto res = b.mcf.solve(b.s, b.t, 1000000, Deadline::never());
     int64_t demand = 0;
     for (int d : t.demand) demand += d;
-    CHECK(res.flow == demand);  // shortage arcs make every demand satisfiable
+    CHECK(res.flow == demand);
     CHECK(res.cost == bruteForce(t));
     CHECK(b.mcf.totalCost() == res.cost);
     CHECK(b.mcf.checkConservation(b.s, b.t));
@@ -174,7 +170,6 @@ TEST(flow_warm_start_repair_equals_fresh_solve) {
     Built b;
     build(t, b);
     b.mcf.solve(b.s, b.t, 1000000, Deadline::never());
-    // event: one transport arc loses capacity (route blocked / reduced)
     int i = rng.uniformInt(t.S), j = rng.uniformInt(t.D);
     int newCap = rng.uniformInt(t.cap[i][j] + 1);
     b.mcf.setCapacity(b.arc[i][j], newCap, b.s, b.t);
@@ -183,7 +178,6 @@ TEST(flow_warm_start_repair_equals_fresh_solve) {
     t2.cap[i][j] = newCap;
     CHECK(b.mcf.totalCost() == bruteForce(t2));
     CHECK(b.mcf.checkConservation(b.s, b.t));
-    // and a capacity increase back
     b.mcf.setCapacity(b.arc[i][j], t.cap[i][j] + 1, b.s, b.t);
     b.mcf.solve(b.s, b.t, 1000000, Deadline::never());
     Transport t3 = t;
@@ -217,7 +211,6 @@ TEST(flow_allocator_respects_supply_and_conservation) {
     for (int p = 0; p < w.numPlanets(); ++p)
       for (int res = 0; res < NUM_RESOURCES; ++res) {
         const Planet& P = w.planets[p];
-        // a supplier never ships more than its stock above the reserve
         double reserve = P.consumption[res] * cfg.reserveDays;
         CHECK(out[static_cast<size_t>(p) * NUM_RESOURCES + res] <= std::max(0.0, P.stock[res] - reserve) + 1.0);
       }

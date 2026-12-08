@@ -1,4 +1,3 @@
-// test_main.cpp - runs every registered test (optionally only names containing argv[1]).
 #include <cstring>
 
 #include "test_util.hpp"

@@ -1,11 +1,3 @@
-// graph.hpp - dynamic weighted directed galaxy graph + the World state.
-//
-// Layout: CSR forward and reverse adjacency holding edge ids; per-edge
-// attributes are structure-of-arrays (float32) and mutable in O(1).
-// New edges go to a linked overflow buffer (O(1) insert) and are merged into
-// the CSR when the buffer exceeds a threshold (O(V+E) rebuild, amortised).
-// Every mutation bumps a version counter and is appended to a change log.
-// Space: O(V + E).
 #pragma once
 #include <string>
 #include <unordered_map>
@@ -31,23 +23,20 @@ struct EdgeChange {
 
 class DynamicGraph {
  public:
-  // Build from scratch. O(V + E).
   void build(int numNodes, const std::vector<EdgeAttr>& edges);
   int numNodes() const { return n_; }
   int numEdges() const { return static_cast<int>(from_.size()); }
 
-  NodeId addNode();                          // O(1) amortised
-  EdgeId addEdge(const EdgeAttr& a);         // O(1) (overflow buffer)
-  void compact();                            // merge overflow into CSR, O(V + E)
+  NodeId addNode();
+  EdgeId addEdge(const EdgeAttr& a);
+  void compact();
   size_t overflowSize() const { return ovEdgeOut_.size(); }
 
-  // Iterate outgoing edges: f(EdgeId e, NodeId head). O(deg).
   template <class F>
   void forEachOut(NodeId u, F&& f) const {
     for (int i = rowOut_[u]; i < rowOut_[u + 1]; ++i) f(adjOut_[i], to_[adjOut_[i]]);
     for (int i = ovHeadOut_[u]; i >= 0; i = ovNextOut_[i]) f(ovEdgeOut_[i], to_[ovEdgeOut_[i]]);
   }
-  // Iterate incoming edges: f(EdgeId e, NodeId tail). O(deg).
   template <class F>
   void forEachIn(NodeId v, F&& f) const {
     for (int i = rowIn_[v]; i < rowIn_[v + 1]; ++i) f(adjIn_[i], from_[adjIn_[i]]);
@@ -55,7 +44,6 @@ class DynamicGraph {
   }
   int outDegree(NodeId u) const;
 
-  // Attribute access, O(1).
   NodeId from(EdgeId e) const { return from_[e]; }
   NodeId to(EdgeId e) const { return to_[e]; }
   float dist(EdgeId e) const { return dist_[e]; }
@@ -72,7 +60,6 @@ class DynamicGraph {
   int64_t routeId(EdgeId e) const { return route_[e]; }
   EdgeAttr attr(EdgeId e) const;
 
-  // Mutations, O(1) each; logged with a new version.
   void setAvailable(EdgeId e, bool on);
   void setRisk(EdgeId e, float risk);
   void setReliability(EdgeId e, float rel);
@@ -96,7 +83,6 @@ class DynamicGraph {
   std::vector<EdgeChange> log_;
 };
 
-// Complete mutable state of the civilization. Planet index == graph node id.
 struct World {
   DynamicGraph graph;
   std::vector<Planet> planets;
@@ -105,12 +91,12 @@ struct World {
   std::vector<FacilityOption> facilities;
   std::vector<Event> events;
   std::unordered_map<int64_t, int> planetIdx, shipIdx;
-  std::unordered_map<int64_t, std::vector<EdgeId>> routeEdges;  // route id -> directed edges
-  std::vector<double> frozenUntil;   // planet*R -> supply frozen until (hours)
-  std::vector<double> extraDemand;   // planet*R -> pending construction demand (units)
-  double budget = 0;                 // construction budget
-  int days = 14;                     // simulated days
-  double now = 0;                    // hours
+  std::unordered_map<int64_t, std::vector<EdgeId>> routeEdges;
+  std::vector<double> frozenUntil;
+  std::vector<double> extraDemand;
+  double budget = 0;
+  int days = 14;
+  double now = 0;
   int64_t nextMissionExt = 1, nextPlanetExt = 1, nextRouteExt = 1;
 
   int numPlanets() const { return static_cast<int>(planets.size()); }
@@ -118,11 +104,11 @@ struct World {
   int shipOf(int64_t ext) const;
   const std::vector<EdgeId>* edgesOfRoute(int64_t ext) const;
   bool supplyFrozen(int p, int r) const { return frozenUntil[static_cast<size_t>(p) * NUM_RESOURCES + r] > now; }
-  bool isRefuelNode(NodeId v) const;  // stations, or planets holding fuel stock
-  NodeId addPlanet(const Planet& p);  // also adds the graph vertex
-  int addMission(Mission m);          // assigns ext id when <= 0; returns index
-  void finalizeIndexes();             // (re)size per-planet arrays
+  bool isRefuelNode(NodeId v) const;
+  NodeId addPlanet(const Planet& p);
+  int addMission(Mission m);
+  void finalizeIndexes();
   std::vector<uint8_t> refuelMask() const;
 };
 
-}  // namespace chronos
+}

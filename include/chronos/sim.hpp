@@ -1,8 +1,3 @@
-// sim.hpp - per-cycle pipeline (one cycle = one day):
-//   apply due events -> predictor -> min-cost flow -> merge/chunk missions -> meta layer
-//   -> scheduling (ALNS + ALT A*) -> infrastructure -> validate -> execute through the day
-//   (events trigger incremental re-planning at their time) -> advance planets.
-// Writes the 10 required outputs + statistics JSON.
 #pragma once
 #include <string>
 #include <vector>
@@ -18,19 +13,18 @@ struct SimConfig {
   std::string datasetDir, outDir = "results/run";
   double timeMs = 30000, memMB = 2048;
   uint64_t seed = 1;
-  int days = -1;                         // -1: use dataset config (default 14)
+  int days = -1;
   ReplanMode replanMode = ReplanMode::Incremental;
   SchedMethod schedForced = SchedMethod::Auto;
-  int allocForced = -1;                  // -1 auto, else AllocMethod
+  int allocForced = -1;
   RouteAlgo routing = RouteAlgo::ALT;
   bool useRegret = true, useALNS = true, useLocalSearch = true, useRepair = true, usePruning = true;
   bool quiet = false;
   bool writeFiles = true;
-  double loadMs = 0;                     // time already spent loading (counted in the budget)
+  double loadMs = 0;
 };
 
 struct Statistics {
-  // the 19 required statistics
   double totalScore = 0, populationSurvivalRate = 0, resourcesDelivered = 0, resourceShortages = 0,
          resourceWaste = 0;
   int missionsCompleted = 0, missionsFailed = 0;
@@ -39,7 +33,6 @@ struct Statistics {
   double searchSpaceReductionPct = 0;
   int eventsHandled = 0;
   double avgReplanMs = 0, totalExecMs = 0, peakMemoryMB = 0;
-  // extras
   double naiveStates = 0;
   int missionsTotal = 0, missionsOnTime = 0, missionsLate = 0, missionsExpired = 0, missionsCancelled = 0;
   int missionsPendingAtEnd = 0, proactiveMissions = 0, eventsSkipped = 0;
@@ -48,10 +41,10 @@ struct Statistics {
   double budgetSpent = 0;
   uint64_t routeQueries = 0, cacheHits = 0, cacheInvalidations = 0, labelsPruned = 0, candidatesPruned = 0,
            dominatedShips = 0, bnbNodes = 0, altRebuilds = 0;
-  double naiveRoutingRatio = 0;  // sampled plain-Dijkstra settles / ALT settles
+  double naiveRoutingRatio = 0;
   int64_t alnsIterations = 0;
   int days = 0;
-  double probeAltSettled = 0, probeBidirSettled = 0;  // meta-layer routing race (deterministic)
+  double probeAltSettled = 0, probeBidirSettled = 0;
   std::string routingChosen;
   std::string replanMode, schedulerUsed;
 };
@@ -119,7 +112,7 @@ class Simulator {
   InfraPlanner infra_;
   double initialBudget_ = 0;
   std::vector<int> paretoFailDay_;
-  double lastDayMs_ = 0;  // wall time of the previous simulated day (pace check)  // last day a mission's Pareto search failed
+  double lastDayMs_ = 0;
   DependencyIndex dep_;
   Replanner replan_;
   MetaSelector meta_;
@@ -127,9 +120,8 @@ class Simulator {
   Strategy strat_;
   Timer clock_;
   std::vector<InFlight> inFlight_;
-  std::vector<Event> queue_;  // pending events (input + follow-ups), sorted by time
+  std::vector<Event> queue_;
   size_t queuePos_ = 0;
-  // records
   std::vector<CycleRecord> cycles_;
   std::vector<InfraRecord> infraLog_;
   std::vector<PredictionRecord> predictions_;
@@ -137,7 +129,6 @@ class Simulator {
   std::vector<Shipment> shipmentLog_;
   std::vector<int> shipmentDay_;
   std::vector<ConvergencePoint> convergence_;
-  // accumulators
   double popExposed_ = 0, shortageW_ = 0, demandW_ = 0, wasteW_ = 0, producedW_ = 0;
   double shortageUnits_ = 0, wasteUnits_ = 0, delivered_ = 0;
   double transportCost_ = 0, naiveTransport_ = 0, fuelUsed_ = 0, naiveFuel_ = 0, distance_ = 0;
@@ -150,4 +141,4 @@ class Simulator {
   ScoreBreakdown score_;
 };
 
-}  // namespace chronos
+}

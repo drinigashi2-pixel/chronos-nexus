@@ -1,5 +1,3 @@
-// test_replan.cpp - dependency-index invalid set == brute force; after every event type the plan
-// is valid and decisions outside the repaired neighbourhood are unchanged.
 #include "chronos/replan.hpp"
 #include "test_util.hpp"
 
@@ -41,7 +39,7 @@ struct Pipe {
     sched.runALNS(80, Deadline::never(), nullptr, nullptr);
     sched.extractPlans(nullptr);
     dep.indexAll(w);
-    rp.setEscalation(1.0);  // keep repairs local so the "unchanged" property is observable
+    rp.setEscalation(1.0);
     rp.setChunkCap(1000.0);
   }
   int plannedMission(Rng& rng, bool needLoadedPath) const {
@@ -58,7 +56,7 @@ World baseWorld(uint64_t seed) {
   World w = testing::makeWorld(70, 260, seed);
   testing::addShips(w, 10, seed + 1, 1000, 400);
   testing::addMissions(w, 25, seed + 2, 5);
-  for (auto& p : w.planets) p.stock[static_cast<int>(Resource::Medicine)] += 400;  // emergency sources
+  for (auto& p : w.planets) p.stock[static_cast<int>(Resource::Medicine)] += 400;
   return w;
 }
 
@@ -120,7 +118,7 @@ Event makeEvent(const Pipe& P, EventType type, Rng& rng) {
   }
   return ev;
 }
-}  // namespace
+}
 
 TEST(replan_dependency_index_equals_brute_force) {
   const EventType types[] = {EventType::WormholeCollapse, EventType::RouteUnavailable, EventType::PirateBlockade,
@@ -140,7 +138,6 @@ TEST(replan_dependency_index_equals_brute_force) {
       std::vector<int> fast = P.dep.invalidSet(P.w, ev), slow = bruteForceInvalidSet(P.w, ev);
       CHECK(fast == slow);
     }
-    // also with a global (target -1) resource freeze
     Event g;
     g.type = EventType::ResourceUnavailable;
     g.target = -1;
@@ -163,7 +160,6 @@ TEST(replan_every_event_type_keeps_plan_valid_and_local) {
     ValidationReport rep = P.sched.validate();
     for (const auto& msg : rep.messages) std::printf("    [%s] %s\n", eventTypeName(ev.type), msg.c_str());
     CHECK(rep.ok());
-    // stored plans of assigned missions only use available routes
     for (int m : P.sched.activeMissions()) {
       const Mission& M = P.w.missions[m];
       if (P.sched.solution().shipOf[m] < 0) continue;
@@ -172,7 +168,6 @@ TEST(replan_every_event_type_keeps_plan_valid_and_local) {
       CHECK(pathUsable(P.w.graph, M.plan.loadedPath, 0.0));
       CHECK(P.w.ships[M.plan.ship].alive);
     }
-    // decisions outside the repaired neighbourhood are unchanged
     std::vector<int> touched = P.rp.lastRemoved();
     touched.insert(touched.end(), P.rp.lastInvalid().begin(), P.rp.lastInvalid().end());
     std::sort(touched.begin(), touched.end());

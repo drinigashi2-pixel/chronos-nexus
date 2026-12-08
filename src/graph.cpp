@@ -1,5 +1,3 @@
-// graph.cpp - CSR dynamic graph and World helpers.
-// build/compact: O(V + E); addNode/addEdge/attribute updates: O(1) amortised.
 #include "chronos/graph.hpp"
 
 namespace chronos {
@@ -68,7 +66,6 @@ EdgeId DynamicGraph::addEdge(const EdgeAttr& a) {
   ovNextIn_.push_back(ovHeadIn_[a.to]);
   ovHeadIn_[a.to] = static_cast<int>(ovEdgeIn_.size()) - 1;
   log(e, EdgeChangeKind::Added);
-  // Merge threshold: overflow larger than max(1024, 5% of edges) triggers a CSR rebuild.
   if (ovEdgeOut_.size() > std::max<size_t>(1024, from_.size() / 20)) compact();
   return e;
 }
@@ -130,7 +127,6 @@ size_t DynamicGraph::memoryBytes() const {
          log_.size() * sizeof(EdgeChange);
 }
 
-// ------------------------------------------------------------------ World
 int World::planetOf(int64_t ext) const {
   auto it = planetIdx.find(ext);
   return it == planetIdx.end() ? -1 : it->second;
@@ -180,4 +176,4 @@ void World::finalizeIndexes() {
   if (extraDemand.size() < need) extraDemand.resize(need, 0.0);
 }
 
-}  // namespace chronos
+}

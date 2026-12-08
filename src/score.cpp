@@ -1,4 +1,3 @@
-// score.cpp - civilization score (definitions in score.hpp). O(1).
 #include "chronos/score.hpp"
 
 #include <sstream>
@@ -59,4 +58,4 @@ std::string scoreToJson(const ScoreBreakdown& s) {
   return o.str();
 }
 
-}  // namespace chronos
+}

@@ -1,5 +1,3 @@
-// test_infra.cpp - multiple-choice knapsack: DP == brute force == B&B, greedy within 2-approx,
-// pruning keeps the optimum, planner integration.
 #include "chronos/infra.hpp"
 #include "test_util.hpp"
 
@@ -48,7 +46,7 @@ bool feasible(const std::vector<InfraItem>& items, const InfraResult& r, double 
   }
   return c <= budget + 1e-9;
 }
-}  // namespace
+}
 
 TEST(infra_dp_equals_brute_force) {
   Rng rng(71);
@@ -87,7 +85,7 @@ TEST(infra_greedy_within_two_approximation) {
     InfraResult dp = InfraPlanner::solveDP(pr, budget), gr = InfraPlanner::solveGreedy(pr, budget, true);
     CHECK(feasible(pr, gr, budget));
     CHECK(gr.value <= dp.value + 1e-9);
-    CHECK(2.0 * gr.value + 1e-9 >= dp.value);  // hull greedy + best single item: >= OPT/2
+    CHECK(2.0 * gr.value + 1e-9 >= dp.value);
   }
 }
 

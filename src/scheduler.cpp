@@ -1,6 +1,3 @@
-// scheduler.cpp - ALNS (+SA acceptance) mission scheduler, construction heuristics,
-// local search, constraint validation and the GA / SA / B&B baselines.
-// See scheduler.hpp for the complexity of each component.
 #include <cmath>
 #include <cstdlib>
 #include "chronos/scheduler.hpp"
@@ -13,7 +10,7 @@ namespace chronos {
 
 namespace {
 constexpr double INFEASIBLE = 1e9;
-constexpr double EVALS_PER_MS = 400.0;  // deterministic work model: mission-evaluations per ms
+constexpr double EVALS_PER_MS = 400.0;
 const char* DESTROY_NAMES[5] = {"random", "worst", "shaw", "urgent", "dependency"};
 const char* REPAIR_NAMES[3] = {"greedy", "regret2", "regret3"};
 
@@ -27,7 +24,7 @@ int roulette(const std::vector<double>& w, Rng& rng) {
   }
   return static_cast<int>(w.size()) - 1;
 }
-}  // namespace
+}
 
 const char* schedMethodName(SchedMethod m) {
   switch (m) {
@@ -59,7 +56,6 @@ Scheduler::Scheduler(World& w, Router& r, const SchedulerConfig& cfg, uint64_t s
   rW_.assign(3, 1.0); rS_.assign(3, 0.0); rN_.assign(3, 0);
 }
 
-// ------------------------------------------------------------------ bookkeeping
 void Scheduler::ensureSizes() {
   size_t M = w_.missions.size(), S = w_.ships.size();
   if (sol_.shipOf.size() < M) sol_.shipOf.resize(M, -1);
@@ -164,7 +160,6 @@ int Scheduler::profileFor(int m) const {
 void Scheduler::syncWithWorld() {
   ensureSizes();
   refuelMask_ = w_.refuelMask();
-  // drop missions that are no longer schedulable and missions on dead ships
   for (size_t s = 0; s < w_.ships.size(); ++s) {
     auto& q = sol_.seq[s];
     bool alive = w_.ships[s].alive;
@@ -214,7 +209,6 @@ double Scheduler::recomputeTotal() {
   return t;
 }
 
-// ------------------------------------------------------------------ evaluation
 Scheduler::LegInfo Scheduler::leg(NodeId a, NodeId b, int profile, double minCap, std::vector<EdgeId>* edges) {
   LegInfo li;
   if (a == b) {
@@ -232,11 +226,6 @@ Scheduler::LegInfo Scheduler::leg(NodeId a, NodeId b, int profile, double minCap
 }
 
 Path Scheduler::refuelAlongRoute(NodeId a, NodeId b, int profile, double minCap, double fuelStart, double fuelCap) {
-  // Refuel along the best route: take the memoised route() path a -> b and walk it, filling the
-  // tank at the current node whenever the next edge needs more fuel than is left. O(|path|) after
-  // one cached query. Feasible by construction; it fails only if a needed stop is not a refuel
-  // node or an edge needs more than a full tank, and then the exact label search takes over.
-  // (Most galaxies have refuel stations almost everywhere, so this settles nearly every leg.)
   Path none;
   const Path& base = router_.route(a, b, profile, minCap);
   if (!base.found) return none;
@@ -254,9 +243,9 @@ Path Scheduler::refuelAlongRoute(NodeId a, NodeId b, int profile, double minCap,
     }
     fuel -= need;
   }
-  Path p = base;  // copy: route() references are short-lived
+  Path p = base;
   p.refuelNodes = std::move(stops);
-  p.cost += cfg_.refuelCost * static_cast<double>(p.refuelNodes.size());  // Router::routeFuel convention
+  p.cost += cfg_.refuelCost * static_cast<double>(p.refuelNodes.size());
   p.fuelAtArrival = fuel;
   counters().refuelAlongRoute++;
   return p;
@@ -264,18 +253,14 @@ Path Scheduler::refuelAlongRoute(NodeId a, NodeId b, int profile, double minCap,
 
 bool Scheduler::fuelLeg(int s, NodeId a, NodeId b, int profile, double minCap, double& fuel, LegInfo& li,
                         std::vector<EdgeId>* edges, std::vector<NodeId>* refuels) {
-  // Called when the direct leg needs more fuel than available and refuelling at `a` is impossible
-  // or insufficient. First: refuel along the best route (refuelAlongRoute); fallback: the exact
-  // fuel-constrained label search. Both results are memoised per (leg, profile, capacity class,
-  // start fuel in 1/16 tank, tank size).
   const Ship& S = w_.ships[s];
   int fb = static_cast<int>(fuel / std::max(1e-9, S.fuelCap) * 16.0);
   uint64_t key = hashCombine(RouteCache::key(a, b, profile, Router::capClass(minCap)),
                              static_cast<uint64_t>(fb) * 1000003ULL + static_cast<uint64_t>(std::llround(S.fuelCap)));
-  if (key == FlatIndex::EMPTY) key ^= 1;  // reserved sentinel
+  if (key == FlatIndex::EMPTY) key ^= 1;
   int32_t slot = fuelIndex_.find(key);
   if (slot < 0) {
-    double fq = fb / 16.0 * S.fuelCap;  // quantised down: conservative w.r.t. actual fuel
+    double fq = fb / 16.0 * S.fuelCap;
     Path p = refuelAlongRoute(a, b, profile, minCap, fq, S.fuelCap);
     if (!p.found)
       p = router_.routeFuel(a, b, profile, S.fuelCap, fq, refuelMask_, Router::capOfClass(Router::capClass(minCap)),
@@ -293,7 +278,7 @@ bool Scheduler::fuelLeg(int s, NodeId a, NodeId b, int profile, double minCap, d
   li.dist = p.dist; li.bottleneck = p.bottleneck;
   if (edges) *edges = p.edges;
   if (refuels) refuels->insert(refuels->end(), p.refuelNodes.begin(), p.refuelNodes.end());
-  fuel = p.fuelAtArrival;  // conservative: computed from the quantised (lower) start fuel
+  fuel = p.fuelAtArrival;
   return true;
 }
 
@@ -318,7 +303,6 @@ double Scheduler::evaluateShip(int s, const std::vector<int>& seq, ShipEval* out
     int nRef = 0;
     std::vector<NodeId> refs;
     bool ok = S.alive && capable(s, m);
-    // leg runner: direct route, refuel at the leg start if needed, else fuel-constrained labels
     auto runLeg = [&](NodeId a, NodeId b, int profile, double minCap, const std::vector<EdgeId>* fixed, LegInfo& li,
                       std::vector<EdgeId>* edges) -> bool {
       if (fixed && !fixed->empty() && pathUsable(w_.graph, *fixed, minCap) && w_.graph.from(fixed->front()) == a &&
@@ -334,7 +318,6 @@ double Scheduler::evaluateShip(int s, const std::vector<int>& seq, ShipEval* out
         li = leg(a, b, profile, minCap, edges);
       }
       if (!li.found) return false;
-      // opportunistic top-up at refuel nodes when the tank is below half (keeps the fleet mobile)
       if (a < static_cast<NodeId>(refuelMask_.size()) && refuelMask_[a] && fuel < 0.5 * S.fuelCap &&
           li.fuel <= S.fuelCap + 1e-9) {
         ++nRef;
@@ -383,7 +366,7 @@ double Scheduler::evaluateShip(int s, const std::vector<int>& seq, ShipEval* out
     me.travelCost = S.opCost * (e1.time + e2.time) / sp + cfg_.emptyLegPlanWeight * cfg_.emptyLegFactor * e1.cost +
                     e2.cost + nRef * cfg_.refuelCost;
     me.latePen = cfg_.wLate * wgt * std::max(0.0, arr - M.deadline);
-    if (M.priority >= 4) {  // chance constraint P(on time) >= 0.9 via slack z*sigma
+    if (M.priority >= 4) {
       double need = cfg_.zOnTime * me.sigma, slack = M.deadline - arr;
       if (slack < need) me.chancePen = cfg_.wChance * wgt * (need - slack);
     }
@@ -405,7 +388,6 @@ double Scheduler::evaluateShip(int s, const std::vector<int>& seq, ShipEval* out
   return total;
 }
 
-// ------------------------------------------------------------------ insertion primitives
 std::vector<int> Scheduler::positionsFor(int m, int s) const {
   const auto& q = sol_.seq[s];
   int L = static_cast<int>(q.size());
@@ -438,10 +420,10 @@ double Scheduler::insertionDelta(int m, int s, int pos) {
 
 Scheduler::Ins Scheduler::bestInsertion(int m, std::vector<double>* perShipBest, bool appendOnly) {
   Ins best;
-  ensureCandidates(m);  // lazy mode: candidate list built when the mission is first tried this cycle
+  ensureCandidates(m);
   const auto& cands = candidates(m);
   if (perShipBest) perShipBest->assign(cands.size(), INF);
-  counters().naiveStates += slots_;  // a naive scheduler evaluates every slot of every ship
+  counters().naiveStates += slots_;
   for (size_t i = 0; i < cands.size(); ++i) {
     int s = cands[i];
     if (!shipEnabled(s) || !capable(s, m)) continue;
@@ -560,7 +542,6 @@ void Scheduler::restore(const Solution& s) {
   recomputeSlots();
 }
 
-// ------------------------------------------------------------------ snapshots of the best solution
 void Scheduler::startSnapshots() {
   snapOn_ = true;
   snap_.clear();
@@ -598,7 +579,6 @@ void Scheduler::stopSnapshots() {
   dirty_.clear();
 }
 
-// ------------------------------------------------------------------ candidates
 const std::vector<int>& Scheduler::candidates(int m) const {
   static const std::vector<int> empty;
   return (m >= 0 && m < static_cast<int>(cand_.size())) ? cand_[m] : empty;
@@ -621,7 +601,7 @@ void Scheduler::ensureCandidates(int m) {
 
 void Scheduler::buildCandidates(const std::vector<int>& missions) {
   ensureSizes();
-  if (!lazyCand_) gridValid_ = false;  // eager build: fresh grid, as before
+  if (!lazyCand_) gridValid_ = false;
   int S = static_cast<int>(w_.ships.size());
   if (!cfg_.usePruning) {
     for (int m : missions) {
@@ -631,7 +611,7 @@ void Scheduler::buildCandidates(const std::vector<int>& missions) {
     }
     return;
   }
-  if (!gridValid_) {  // ship grid: built once per candidate epoch, shared by lazy single builds
+  if (!gridValid_) {
     std::vector<double> xs, ys;
     std::vector<int> ids;
     for (int s = 0; s < S; ++s) {
@@ -668,15 +648,14 @@ void Scheduler::buildCandidates(const std::vector<int>& missions) {
       double lb = std::max(Sh.availableAt, now_) +
                   (router_.lowerBound(Sh.location, M.origin, PROFILE_TIME) + lbLoaded) / Sh.speed + cfg_.loadH;
       all.push_back({s, lb});
-      bool deadlineOk = lb <= M.deadline + cfg_.maxLateH;   // ALT deadline pruning
-      bool fuelOk = Sh.fuelCap * 3.0 >= loadedFuel;         // > 3 refuel stops: prune
+      bool deadlineOk = lb <= M.deadline + cfg_.maxLateH;
+      bool fuelOk = Sh.fuelCap * 3.0 >= loadedFuel;
       if (deadlineOk && fuelOk) kept.push_back({s, lb});
     }
-    if (kept.empty()) {  // keep the two most promising ones so nothing becomes impossible by pruning
+    if (kept.empty()) {
       std::sort(all.begin(), all.end(), [](const C& a, const C& b) { return a.lbArr < b.lbArr; });
       for (size_t i = 0; i < all.size() && i < 2; ++i) kept.push_back(all[i]);
     }
-    // ship dominance among idle ships at the same location
     std::vector<char> dom(kept.size(), 0);
     for (size_t i = 0; i < kept.size(); ++i) {
       const Ship& A = w_.ships[kept[i].s];
@@ -704,7 +683,6 @@ void Scheduler::buildCandidates(const std::vector<int>& missions) {
   }
 }
 
-// ------------------------------------------------------------------ construction
 void Scheduler::insertGreedy(const std::vector<int>& missions, const Deadline& dl) {
   std::vector<int> order;
   for (int m : missions)
@@ -723,7 +701,7 @@ void Scheduler::insertGreedy(const std::vector<int>& missions, const Deadline& d
 
 void Scheduler::insertRegret(const std::vector<int>& missions, int k, const Deadline& dl) {
   struct Entry {
-    std::vector<double> best;  // per candidate ship: best delta
+    std::vector<double> best;
     double regret = 0, top = INF;
     uint32_t ver = 0;
     bool done = false;
@@ -733,7 +711,6 @@ void Scheduler::insertRegret(const std::vector<int>& missions, int k, const Dead
     if (isActive(m) && sol_.shipOf[m] < 0) pool.push_back(m);
   if (pool.empty()) return;
   if (static_cast<int>(pool.size()) > std::max(1, cfg_.regretBatch)) {
-    // anytime: deadline-ordered batches so an interrupted construction still inserted the urgent ones
     std::stable_sort(pool.begin(), pool.end(),
                      [&](int a, int b) { return w_.missions[a].deadline < w_.missions[b].deadline; });
     for (size_t b = 0; b < pool.size() && !dl.expired() && !workExceeded(); b += static_cast<size_t>(cfg_.regretBatch)) {
@@ -748,7 +725,7 @@ void Scheduler::insertRegret(const std::vector<int>& missions, int k, const Dead
   }
   std::unordered_map<int, int> idx;
   std::vector<Entry> E(pool.size());
-  std::unordered_map<int, std::vector<int>> byShip;  // ship -> pool indices listing it
+  std::unordered_map<int, std::vector<int>> byShip;
   auto score = [&](size_t i) {
     Entry& e = E[i];
     std::vector<double> v;
@@ -761,7 +738,7 @@ void Scheduler::insertRegret(const std::vector<int>& missions, int k, const Dead
     for (int j = 1; j < k; ++j) reg += (j < static_cast<int>(v.size()) ? std::min(v[j], rp) : rp) - std::min(e.top, rp);
     e.regret = reg;
   };
-  using HItem = std::tuple<double, int, uint32_t, int>;  // regret, priority, version, pool index
+  using HItem = std::tuple<double, int, uint32_t, int>;
   std::priority_queue<HItem> heap;
   for (size_t i = 0; i < pool.size(); ++i) {
     if (dl.expired() || workExceeded()) return;
@@ -783,8 +760,7 @@ void Scheduler::insertRegret(const std::vector<int>& missions, int k, const Dead
     if (e.done || ver != e.ver) continue;
     e.done = true;
     int m = pool[i];
-    if (!(e.top < rejectPenalty(m))) continue;  // inserting costs more than rejecting
-    // locate the best ship/position again (only the stored best ship needs exact position)
+    if (!(e.top < rejectPenalty(m))) continue;
     const auto& c = candidates(m);
     int bestShip = -1;
     double bd = INF;
@@ -799,7 +775,6 @@ void Scheduler::insertRegret(const std::vector<int>& missions, int k, const Dead
     }
     if (bestPos < 0 || !(bestD < rejectPenalty(m))) continue;
     applyInsert(m, bestShip, bestPos);
-    // only missions that list this ship need an update
     auto it = byShip.find(bestShip);
     if (it == byShip.end()) continue;
     for (int j : it->second) {
@@ -821,7 +796,6 @@ void Scheduler::insertRegret(const std::vector<int>& missions, int k, const Dead
   }
 }
 
-// ------------------------------------------------------------------ ALNS operators
 double Scheduler::missionContribution(int m) {
   int s = sol_.shipOf[m];
   if (s < 0) return 0;
@@ -878,7 +852,7 @@ std::vector<int> Scheduler::destroy(int op, int q, const std::vector<int>& pool)
     return s;
   };
   switch (op) {
-    case 0: {  // random
+    case 0: {
       std::vector<int> a = assigned;
       for (int i = 0; i < q; ++i) {
         int j = i + rng_.uniformInt(static_cast<int>(a.size()) - i);
@@ -887,7 +861,7 @@ std::vector<int> Scheduler::destroy(int op, int q, const std::vector<int>& pool)
       }
       break;
     }
-    case 1: {  // worst cost (randomised, power 3)
+    case 1: {
       std::vector<int> s = sampleOf(std::max(4 * q, 16));
       std::vector<std::pair<double, int>> c;
       for (int m : s) c.push_back({-missionContribution(m), m});
@@ -905,14 +879,14 @@ std::vector<int> Scheduler::destroy(int op, int q, const std::vector<int>& pool)
       }
       break;
     }
-    case 2: {  // Shaw / related
+    case 2: {
       int seed = assigned[rng_.uniformInt(static_cast<int>(assigned.size()))];
       rem.push_back(seed);
       std::vector<int> rel = related({seed}, q - 1, &assigned);
       rem.insert(rem.end(), rel.begin(), rel.end());
       break;
     }
-    case 3: {  // deadline-urgent: largest weighted lateness / smallest slack
+    case 3: {
       std::vector<int> s = sampleOf(std::max(4 * q, 16));
       std::unordered_map<int, ShipEval> evs;
       std::vector<std::pair<double, int>> c;
@@ -931,7 +905,7 @@ std::vector<int> Scheduler::destroy(int op, int q, const std::vector<int>& pool)
       for (int i = 0; i < q && i < static_cast<int>(c.size()); ++i) rem.push_back(c[i].second);
       break;
     }
-    default: {  // dependency-guided: a ship's missions + missions that list that ship as a candidate
+    default: {
       int seed = assigned[rng_.uniformInt(static_cast<int>(assigned.size()))];
       int sh = sol_.shipOf[seed];
       for (int m : sol_.seq[sh])
@@ -952,7 +926,6 @@ std::vector<int> Scheduler::destroy(int op, int q, const std::vector<int>& pool)
 }
 
 void Scheduler::repairOp(int op, std::vector<int>& removed) {
-  // also give some currently rejected pool missions a chance
   std::vector<int> un;
   for (int m : active_)
     if (poolFlag_[m] && sol_.shipOf[m] < 0 && std::find(removed.begin(), removed.end(), m) == removed.end())
@@ -976,7 +949,7 @@ int64_t Scheduler::iterationsForBudget(double ms, size_t scope) const {
   double q = std::min<double>(cfg_.destroyMax, std::max<double>(cfg_.destroyMin, cfg_.destroyFrac * scope));
   int alive = 0;
   for (const auto& s : w_.ships) alive += s.alive ? 1 : 0;
-  double avgLen = static_cast<double>(active_.size()) / std::max(1, alive);  // work per evaluation ~ len + 1
+  double avgLen = static_cast<double>(active_.size()) / std::max(1, alive);
   double perIter = std::max(1.0, q * 1.5 * cfg_.kNearest * (2 * cfg_.beam + 2) * (1.0 + avgLen));
   double it = ms * EVALS_PER_MS / perIter;
   return static_cast<int64_t>(std::min(20000.0, std::max(5.0, it)));
@@ -996,7 +969,7 @@ int64_t Scheduler::runALNS(int64_t iterations, const Deadline& dl, const std::ve
   double T0 = std::max(1e-6, 0.05 * std::max(1.0, cur) / std::log(2.0));
   int64_t it = 0;
   for (; it < iterations; ++it) {
-    if (((it & 3) == 0 && dl.expired()) || workExceeded(0.85)) break;  // 15% left for local search
+    if (((it & 3) == 0 && dl.expired()) || workExceeded(0.85)) break;
     int d = roulette(dW_, rng_), r = roulette(rW_, rng_);
     int q = static_cast<int>(std::lround(cfg_.destroyFrac * pool.size() * rng_.uniform(0.5, 1.5)));
     q = std::max(cfg_.destroyMin, std::min(cfg_.destroyMax, q));
@@ -1004,7 +977,6 @@ int64_t Scheduler::runALNS(int64_t iterations, const Deadline& dl, const std::ve
     std::vector<int> removed = destroy(d, q, pool);
     repairOp(r, removed);
     double nc = sol_.total;
-    // cooling follows the larger of iteration progress and work progress (work-capped runs)
     double prog = std::max(static_cast<double>(it) / static_cast<double>(iterations), std::min(1.0, workProgress() / 0.85));
     double T = T0 * std::pow(0.002, prog);
     bool accept = nc < cur - 1e-9 || rng_.uniform() < std::exp(-(nc - cur) / T);
@@ -1048,7 +1020,6 @@ int Scheduler::localSearch(const Deadline& dl, const std::vector<int>* scope) {
   int improved = 0;
   for (int pass = 0; pass < 3; ++pass) {
     int before = improved;
-    // relocate
     for (int m : pool) {
       if (dl.expired() || workExceeded()) return improved;
       if (sol_.shipOf[m] < 0) continue;
@@ -1060,7 +1031,6 @@ int Scheduler::localSearch(const Deadline& dl, const std::vector<int>* scope) {
       if (sol_.total < old - 1e-6) { recording_ = false; ++improved; }
       else rollback();
     }
-    // swap between ships
     for (int m : pool) {
       if (dl.expired() || workExceeded()) return improved;
       int s1 = sol_.shipOf[m];
@@ -1083,7 +1053,6 @@ int Scheduler::localSearch(const Deadline& dl, const std::vector<int>* scope) {
         rollback();
       }
     }
-    // 2-opt*: exchange sequence tails between two ships
     for (int m : pool) {
       if (dl.expired() || workExceeded()) return improved;
       int s1 = sol_.shipOf[m];
@@ -1122,7 +1091,6 @@ int Scheduler::localSearch(const Deadline& dl, const std::vector<int>* scope) {
   return improved;
 }
 
-// ------------------------------------------------------------------ baselines
 void Scheduler::solveGA(int generations, const Deadline& dl, std::vector<ConvergencePoint>* trace) {
   ensureSizes();
   std::vector<int> pool = active_;
@@ -1167,7 +1135,6 @@ void Scheduler::solveGA(int generations, const Deadline& dl, std::vector<Converg
     std::vector<double> nfit = {fit[order[0]], fit[order[1]]};
     while (static_cast<int>(next.size()) < P && !dl.expired()) {
       const auto &A = pop[tournament()], &B = pop[tournament()];
-      // order crossover (OX)
       int a = rng_.uniformInt(M), b = rng_.uniformInt(M);
       if (a > b) std::swap(a, b);
       std::vector<int> child(M, -1);
@@ -1214,15 +1181,15 @@ void Scheduler::solveSA(int64_t iterations, const Deadline& dl, std::vector<Conv
                                              std::min(1.0, workProgress())));
     beginUndo();
     int m = active_[rng_.uniformInt(static_cast<int>(active_.size()))];
-    if (rng_.uniform() < 0.7 || sol_.shipOf[m] < 0) {  // relocate
+    if (rng_.uniform() < 0.7 || sol_.shipOf[m] < 0) {
       const auto& c = candidates(m);
       if (c.empty()) { rollback(); continue; }
       int s = c[rng_.uniformInt(static_cast<int>(c.size()))];
       if (!shipEnabled(s) || !capable(s, m)) { rollback(); continue; }
       applyRemove(m);
-      if (rng_.uniform() < 0.1) { /* leave rejected */ }
+      if (rng_.uniform() < 0.1) {  }
       else applyInsert(m, s, rng_.uniformInt(static_cast<int>(sol_.seq[s].size()) + 1));
-    } else {  // swap with a random mission of a candidate ship
+    } else {
       int s1 = sol_.shipOf[m];
       const auto& c = candidates(m);
       if (c.empty()) { rollback(); continue; }
@@ -1261,7 +1228,7 @@ void Scheduler::bnbRecurse(size_t k) {
     bnbAborted_ = true;
     return;
   }
-  double cur = sol_.total - bnbSR_[k];  // cost of decided missions (ships + rejections)
+  double cur = sol_.total - bnbSR_[k];
   if (k == bnbOrder_.size()) {
     if (cur < bnbBest_ - 1e-9) {
       bnbBest_ = cur;
@@ -1269,7 +1236,7 @@ void Scheduler::bnbRecurse(size_t k) {
     }
     return;
   }
-  if (cur + bnbSuffix_[k] >= bnbBest_ - 1e-9) return;  // bound
+  if (cur + bnbSuffix_[k] >= bnbBest_ - 1e-9) return;
   int m = bnbOrder_[k];
   struct Child {
     double delta;
@@ -1285,7 +1252,7 @@ void Scheduler::bnbRecurse(size_t k) {
   std::sort(ch.begin(), ch.end(), [](const Child& a, const Child& b) { return a.delta < b.delta; });
   for (const Child& c : ch) {
     if (bnbAborted_) return;
-    if (cur + c.delta + bnbSuffix_[k + 1] >= bnbBest_ - 1e-9) break;  // children sorted: rest is worse
+    if (cur + c.delta + bnbSuffix_[k + 1] >= bnbBest_ - 1e-9) break;
     if (c.ship < 0) {
       bnbRecurse(k + 1);
     } else {
@@ -1300,13 +1267,11 @@ bool Scheduler::solveBranchAndBound(uint64_t nodeLimit, const Deadline& dl) {
   ensureSizes();
   std::vector<int> pool = active_;
   if (pool.empty()) return true;
-  // ship set: every enabled ship for small fleets (exact over the whole problem); for large fleets
-  // the union of the missions' candidate ships (exact over that restricted set)
   bnbShips_.clear();
   for (size_t s = 0; s < w_.ships.size(); ++s)
     if (shipEnabled(static_cast<int>(s))) bnbShips_.push_back(static_cast<int>(s));
   bool pr = cfg_.usePruning;
-  if (bnbShips_.size() <= 40) cfg_.usePruning = false;  // candidates = all capable ships
+  if (bnbShips_.size() <= 40) cfg_.usePruning = false;
   buildCandidates(pool);
   if (bnbShips_.size() > 40) {
     std::vector<char> inSet(w_.ships.size(), 0);
@@ -1319,14 +1284,12 @@ bool Scheduler::solveBranchAndBound(uint64_t nodeLimit, const Deadline& dl) {
         }
     std::sort(bnbShips_.begin(), bnbShips_.end());
   }
-  // incumbent (upper bound): regret insertion + local search over the same candidates
   unassignAll();
   insertRegret(pool, 2, dl);
   localSearch(dl, nullptr);
   bnbBest_ = sol_.total;
   bnbBestSol_ = sol_;
   unassignAll();
-  // order and per-mission lower bounds on the marginal contribution
   bnbOrder_ = pool;
   std::stable_sort(bnbOrder_.begin(), bnbOrder_.end(),
                    [&](int a, int b) { return w_.missions[a].deadline < w_.missions[b].deadline; });
@@ -1337,9 +1300,6 @@ bool Scheduler::solveBranchAndBound(uint64_t nodeLimit, const Deadline& dl) {
   for (size_t i = 0; i < n; ++i) {
     int m = bnbOrder_[i];
     const Mission& M = w_.missions[m];
-    // Lower bound on the marginal contribution of m in ANY completion. The loaded leg may replace
-    // part of an empty leg of the successor (triangle inequality), so only the part of its cost that
-    // exceeds the discounted Cargo cost of the same trip is certain; travel time can be fully absorbed.
     double lb = rejectPenalty(m);
     const Path& pl = router_.route(M.origin, M.dest, profileFor(m), M.amount);
     double loadedCost = pl.found ? pl.cost : INF;
@@ -1368,7 +1328,6 @@ bool Scheduler::solveBranchAndBound(uint64_t nodeLimit, const Deadline& dl) {
   return !bnbAborted_;
 }
 
-// ------------------------------------------------------------------ repair / validation / output
 int Scheduler::repairInvalid(const Deadline& dl) {
   std::vector<int> bad;
   for (size_t s = 0; s < w_.ships.size(); ++s) {
@@ -1421,7 +1380,6 @@ ValidationReport Scheduler::validate() {
         if (!w_.graph.available(e)) fail(id + " uses unavailable route");
         if (w_.graph.cap(e) + 1e-9 < M.amount) fail(id + " exceeds route capacity");
       }
-      // fuel simulation along both legs with the planned refuel stops
       auto walk = [&](const std::vector<EdgeId>& path, NodeId start, size_t r0, size_t r1) {
         size_t ri = r0;
         auto maybeRefuel = [&](NodeId x) {
@@ -1480,8 +1438,6 @@ void Scheduler::extractPlans(const std::vector<int>* ships) {
       if (M.status == MissionStatus::Pending) M.status = MissionStatus::Assigned;
     }
   }
-  // unassigned missions lose their plan: all active ones on a full extraction, otherwise only
-  // the ones unassigned since the last extraction (O(changes) instead of O(active))
   auto invalidate = [&](int m) {
     if (!isActive(m) || sol_.shipOf[m] >= 0) return;
     Mission& M = w_.missions[m];
@@ -1508,4 +1464,4 @@ std::string Scheduler::lastOperatorStats() const {
   return o.str();
 }
 
-}  // namespace chronos
+}

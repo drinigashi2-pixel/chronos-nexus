@@ -1,6 +1,3 @@
-// io.cpp - tolerant CSV loader. O(rows) time; duplicate edge detection uses a hash set
-// (O(E) expected). Tolerates missing files, extra/missing columns, duplicate edges, zero or
-// negative weights (clamped), unknown references (skipped and counted), empty mission lists.
 #include "chronos/io.hpp"
 
 #include <filesystem>
@@ -22,7 +19,7 @@ std::string trim(const std::string& s) {
   return s.substr(a, b - a);
 }
 double nonneg(double v) { return std::isfinite(v) && v > 0 ? v : 0.0; }
-}  // namespace
+}
 
 std::vector<std::string> splitCsvLine(const std::string& line) {
   std::vector<std::string> out;
@@ -52,7 +49,7 @@ bool CsvReader::open(const std::string& path) {
     header_ = splitCsvLine(line);
     for (auto& h : header_) h = lower(h);
     if (!header_.empty() && header_[0].size() >= 3 && static_cast<unsigned char>(header_[0][0]) == 0xEF)
-      header_[0] = header_[0].substr(3);  // UTF-8 BOM
+      header_[0] = header_[0].substr(3);
     return true;
   }
   in_.reset();
@@ -88,10 +85,6 @@ double CsvReader::num(int col, double def) const {
   char* end = nullptr;
   double v = std::strtod(row_[col].c_str(), &end);
   if (end == row_[col].c_str() || !std::isfinite(v)) return def;
-  // Magnitude guard: no physical quantity in a dataset comes near 1e12, while values such as
-  // 1e308 overflow to inf in the first sum or product (score NaN, unbounded allocations). Clamp
-  // instead of rejecting, so a huge-but-meaningful value keeps its sign and order. Subnormals
-  // (|v| < 1e-12) become 0.
   constexpr double kMaxInput = 1e12;
   if (v > kMaxInput) return kMaxInput;
   if (v < -kMaxInput) return -kMaxInput;
@@ -123,7 +116,6 @@ bool writeTextFile(const std::string& path, const std::string& content) {
   return static_cast<bool>(f);
 }
 
-// ------------------------------------------------------------------ loaders
 static void loadConfig(const std::string& dir, World& w, LoadReport& rep) {
   CsvReader r;
   if (!r.open(joinPath(dir, "config.csv"))) return;
@@ -216,7 +208,7 @@ static void loadRoutes(const std::string& dir, World& w, LoadReport& rep, std::v
     int u = w.planetOf(r.integer(cf, -1)), v = w.planetOf(r.integer(ct, -1));
     if (u < 0 || v < 0) { rep.unknownRefs++; continue; }
     if (u == v) { rep.skippedRows++; continue; }
-    if (w.routeEdges.count(rid)) rid = -(rowIdx + 1000000000LL);  // duplicate route id: synthesize
+    if (w.routeEdges.count(rid)) rid = -(rowIdx + 1000000000LL);
     EdgeAttr a;
     a.from = u; a.to = v; a.routeId = rid;
     a.dist = static_cast<float>(nonneg(r.num(cd, 1.0)));
@@ -392,10 +384,10 @@ bool loadDataset(const std::string& dir, World& w, LoadReport& rep) {
   if (w.budget <= 0) {
     double total = 0;
     for (const auto& f : w.facilities) total += f.cost;
-    w.budget = 0.1 * total;  // documented default when config.csv gives no budget
+    w.budget = 0.1 * total;
   }
   rep.ms = t.ms();
   return true;
 }
 
-}  // namespace chronos
+}

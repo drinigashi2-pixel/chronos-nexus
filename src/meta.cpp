@@ -1,4 +1,3 @@
-// meta.cpp - rule-based algorithm selection and budget split. O(1) per decision.
 #include "chronos/meta.hpp"
 
 #include <sstream>
@@ -12,7 +11,6 @@ double BudgetManager::cycleBudgetMs(int cyclesLeft) const {
 
 int MetaSelector::landmarkCount(int64_t V, double memBudgetMB) {
   int L = V <= 20000 ? 16 : (V <= 200000 ? 8 : 4);
-  // up to 4 profiles x (forward + reverse) x L x V floats must stay below 20% of the memory budget
   while (L > 2 && 4.0 * 2.0 * L * static_cast<double>(V) * 4.0 / 1e6 > 0.2 * memBudgetMB) L /= 2;
   return L;
 }
@@ -20,9 +18,7 @@ int MetaSelector::landmarkCount(int64_t V, double memBudgetMB) {
 Strategy MetaSelector::choose(const Features& f, const BudgetManager& b, SchedMethod forced) const {
   Strategy s;
   double cyc = b.plannedCycleMs(f.cyclesTotal);
-  // behind schedule by more than 2x (measured): switch to the cheap regime (guard only)
   bool behind = b.cycleBudgetMs(f.cyclesLeft) < 0.5 * cyc;
-  // per-cycle split of the non-reserved time: 15/75 allocation, 60/75 scheduling
   s.allocBudgetMs = 0.20 * cyc;
   s.schedBudgetMs = 0.80 * cyc;
   s.replanBoxMs = std::min(200.0, std::max(2.0, 0.02 * cyc));
@@ -61,4 +57,4 @@ Strategy MetaSelector::choose(const Features& f, const BudgetManager& b, SchedMe
   return s;
 }
 
-}  // namespace chronos
+}

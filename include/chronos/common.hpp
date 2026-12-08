@@ -1,6 +1,3 @@
-// common.hpp - shared constants, deterministic RNG, timers, memory probes,
-// global search counters and a 2-D spatial grid.
-// All helpers are O(1) except SpatialGrid2D (build O(n), kNearest ~O(k + cells)).
 #pragma once
 #include <algorithm>
 #include <array>
@@ -27,25 +24,18 @@ using EdgeId = int32_t;
 constexpr double INF = std::numeric_limits<double>::infinity();
 constexpr double HOURS_PER_DAY = 24.0;
 constexpr int NUM_RESOURCES = 7;
-// Deterministic work model: search states (settled nodes, labels, evaluations, ...) processed per
-// millisecond on a typical core. Optimisation stages are bounded by work = ms * this constant, so
-// two runs with the same seed take identical decisions; the wall clock is only a guard.
 constexpr double WORK_UNITS_PER_MS = 1500.0;
 
 enum class Resource : uint8_t { Food = 0, Water, Energy, Fuel, Medicine, RareMinerals, Construction };
 
-// Importance weight per resource (Food..Construction). Used in penalties and the score.
 constexpr std::array<double, NUM_RESOURCES> RESOURCE_IMPORTANCE = {1.0, 1.0, 0.7, 0.6, 1.2, 0.3, 0.4};
-// Criticality order used by the sequential min-cost-flow allocation.
 constexpr std::array<int, NUM_RESOURCES> CRITICALITY_ORDER = {4, 1, 0, 2, 3, 6, 5};
-// Resources whose shortage kills population (Food, Water, Medicine).
 inline bool isCriticalResource(int r) { return r == 0 || r == 1 || r == 4; }
 inline const char* resourceName(int r) {
   static const char* names[NUM_RESOURCES] = {"Food", "Water", "Energy", "Fuel", "Medicine", "RareMinerals",
                                              "Construction"};
   return (r >= 0 && r < NUM_RESOURCES) ? names[r] : "Unknown";
 }
-// Accepts a resource name (case-insensitive prefix match) or a numeric index; -1 if unknown.
 inline int resourceFromString(const std::string& s) {
   if (s.empty()) return -1;
   bool numeric = std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
@@ -65,11 +55,8 @@ inline int resourceFromString(const std::string& s) {
   return -1;
 }
 
-// Ship capability bits.
 constexpr uint32_t CAP_CARGO = 1u, CAP_MEDICAL = 2u, CAP_ARMORED = 4u, CAP_LONG_RANGE = 8u;
 
-// ---------------------------------------------------------------- RNG
-// xoshiro256** seeded by splitmix64: deterministic across platforms.
 class Rng {
  public:
   explicit Rng(uint64_t seed = 1) { reseed(seed); }
@@ -94,10 +81,10 @@ class Rng {
     s_[3] = rotl(s_[3], 45);
     return result;
   }
-  double uniform() { return (next() >> 11) * (1.0 / 9007199254740992.0); }  // [0,1)
+  double uniform() { return (next() >> 11) * (1.0 / 9007199254740992.0); }
   double uniform(double a, double b) { return a + (b - a) * uniform(); }
   int uniformInt(int n) { return n <= 0 ? 0 : static_cast<int>(next() % static_cast<uint64_t>(n)); }
-  double normal() {  // Box-Muller, one value per call (deterministic)
+  double normal() {
     double u1 = uniform(), u2 = uniform();
     if (u1 < 1e-300) u1 = 1e-300;
     return std::sqrt(-2.0 * std::log(u1)) * std::cos(6.283185307179586 * u2);
@@ -115,7 +102,6 @@ class Rng {
   uint64_t s_[4];
 };
 
-// ---------------------------------------------------------------- Timing
 class Timer {
  public:
   Timer() : start_(std::chrono::steady_clock::now()) {}
@@ -128,7 +114,6 @@ class Timer {
   std::chrono::steady_clock::time_point start_;
 };
 
-// Absolute wall-clock deadline used for time boxes.
 struct Deadline {
   std::chrono::steady_clock::time_point at;
   static Deadline inMs(double ms) {
@@ -147,21 +132,19 @@ struct Deadline {
   Deadline earlier(const Deadline& o) const { return o.at < at ? o : *this; }
 };
 
-// High-water resident set size of the process in MB (getrusage), 0 if unsupported.
 inline double peakMemoryMB() {
 #if defined(__APPLE__)
   struct rusage ru;
   getrusage(RUSAGE_SELF, &ru);
-  return ru.ru_maxrss / (1024.0 * 1024.0);  // bytes on macOS
+  return ru.ru_maxrss / (1024.0 * 1024.0);
 #elif defined(__unix__)
   struct rusage ru;
   getrusage(RUSAGE_SELF, &ru);
-  return ru.ru_maxrss / 1024.0;  // kilobytes on Linux
+  return ru.ru_maxrss / 1024.0;
 #else
   return 0.0;
 #endif
 }
-// Current resident set size in MB (/proc/self/statm on Linux, else the peak).
 inline double currentMemoryMB() {
 #if defined(__linux__)
   std::ifstream f("/proc/self/statm");
@@ -171,25 +154,23 @@ inline double currentMemoryMB() {
   return peakMemoryMB();
 }
 
-// ---------------------------------------------------------------- Counters
-// Global search-effort counters (single-threaded program).
 struct Counters {
-  uint64_t nodesExplored = 0;        // vertices settled by any graph search
-  uint64_t statesExplored = 0;       // all search states (nodes, labels, B&B nodes, insertion states)
-  uint64_t candidatesEvaluated = 0;  // (mission,ship,position), infra options, flow arcs evaluated
-  double naiveStates = 0;            // baseline effort (measured on samples or counted analytically)
+  uint64_t nodesExplored = 0;
+  uint64_t statesExplored = 0;
+  uint64_t candidatesEvaluated = 0;
+  double naiveStates = 0;
   uint64_t routeQueries = 0, cacheHits = 0, cacheMisses = 0, cacheInvalidations = 0;
   uint64_t labelsCreated = 0, labelsPruned = 0;
   uint64_t candidatesPruned = 0, dominatedShips = 0, bnbNodes = 0;
-  uint64_t routingSettled = 0;       // part of nodesExplored spent on route queries
-  double sampleActual = 0, sampleNaive = 0;  // sampled plain-Dijkstra comparison
+  uint64_t routingSettled = 0;
+  double sampleActual = 0, sampleNaive = 0;
   uint64_t samples = 0;
   uint64_t altRebuilds = 0;
-  uint64_t insertionEvals = 0;       // (mission, ship, position) insertion evaluations
-  double replanNaive = 0;            // analytic cost of a full re-solve per event (insertion evaluations)
+  uint64_t insertionEvals = 0;
+  double replanNaive = 0;
   void reset() { *this = Counters(); }
-  uint64_t refuelAlongRoute = 0;  // fuel legs solved by refuelling along the best route
-  uint64_t fuelSearches = 0, fuelSearchesFound = 0, fuelSearchesCapped = 0, fuelLabels = 0;  // diagnostics
+  uint64_t refuelAlongRoute = 0;
+  uint64_t fuelSearches = 0, fuelSearchesFound = 0, fuelSearchesCapped = 0, fuelLabels = 0;
   uint64_t paretoSearches = 0, paretoLabels = 0;
 };
 inline Counters& counters() {
@@ -197,18 +178,12 @@ inline Counters& counters() {
   return c;
 }
 
-// ---------------------------------------------------------------- FlatIndex
-// Open-addressing hash index uint64 key -> int32 value (linear probing, backward-shift
-// deletion, power-of-two table kept at most 50% full). Replaces std::unordered_map on the
-// memo lookups that run tens of millions of times per run: one cache line per probe instead
-// of a node allocation per entry. Keys must not equal EMPTY (all ones).
 class FlatIndex {
  public:
   static constexpr uint64_t EMPTY = ~0ULL;
   FlatIndex() { rehash(16); }
   size_t size() const { return size_; }
   size_t capacityBytes() const { return keys_.size() * (sizeof(uint64_t) + sizeof(int32_t)); }
-  // returns the stored value or -1
   int32_t find(uint64_t k) const {
     size_t i = slot(k);
     while (true) {
@@ -218,7 +193,6 @@ class FlatIndex {
       i = (i + 1) & mask_;
     }
   }
-  // inserts or overwrites
   void put(uint64_t k, int32_t v) {
     if (2 * (size_ + 1) > keys_.size()) rehash(keys_.size() * 2);
     size_t i = slot(k);
@@ -227,7 +201,6 @@ class FlatIndex {
     keys_[i] = k;
     vals_[i] = v;
   }
-  // removes k; returns its value or -1
   int32_t erase(uint64_t k) {
     size_t i = slot(k);
     while (keys_[i] != k) {
@@ -235,13 +208,11 @@ class FlatIndex {
       i = (i + 1) & mask_;
     }
     int32_t v = vals_[i];
-    // backward-shift deletion keeps every probe chain unbroken without tombstones
     size_t j = i;
     while (true) {
       j = (j + 1) & mask_;
       if (keys_[j] == EMPTY) break;
       size_t h = slot(keys_[j]);
-      // move keys_[j] into the hole at i unless its home h lies cyclically in (i, j]
       bool inRange = i <= j ? (h > i && h <= j) : (h > i || h <= j);
       if (!inRange) {
         keys_[i] = keys_[j];
@@ -254,7 +225,7 @@ class FlatIndex {
     return v;
   }
   void clear() {
-    if (keys_.size() > 1024) {  // shrink: drop the big table instead of re-filling it
+    if (keys_.size() > 1024) {
       keys_.assign(16, EMPTY);
       vals_.assign(16, -1);
       mask_ = 15;
@@ -293,14 +264,12 @@ class FlatIndex {
   size_t mask_ = 0, size_ = 0;
 };
 
-// ---------------------------------------------------------------- Utilities
 inline uint64_t hashCombine(uint64_t h, uint64_t v) {
   v *= 0x9E3779B97F4A7C15ULL;
   v ^= v >> 32;
   return h ^ (v + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2));
 }
 inline double clamp01(double x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
-// Standard normal CDF.
 inline double normalCdf(double z) { return 0.5 * std::erfc(-z / std::sqrt(2.0)); }
 inline std::string jsonEscape(const std::string& s) {
   std::string o;
@@ -312,7 +281,6 @@ inline std::string jsonEscape(const std::string& s) {
   }
   return o;
 }
-// Finite-safe number formatting for CSV/JSON (non-finite values become -1).
 inline std::string fmtDouble(double v, int prec = 4) {
   if (!std::isfinite(v)) return "-1";
   char buf[64];
@@ -320,9 +288,6 @@ inline std::string fmtDouble(double v, int prec = 4) {
   return buf;
 }
 
-// ---------------------------------------------------------------- Spatial grid
-// Uniform 2-D bucket grid over (x,y). Build O(n); kNearest expands rings of
-// cells until k items are found and the ring lower bound exceeds the k-th distance.
 class SpatialGrid2D {
  public:
   void build(const std::vector<double>& xs, const std::vector<double>& ys, const std::vector<int>& ids,
@@ -356,7 +321,6 @@ class SpatialGrid2D {
       ids_[p] = ids[i]; px_[p] = xs[i]; py_[p] = ys[i];
     }
   }
-  // ids of up to k nearest items accepted by filter (filter(id) -> bool); sorted by distance.
   template <class F>
   void kNearest(double x, double y, int k, std::vector<int>& out, F&& filter) const;
   bool empty() const { return ids_.empty(); }
@@ -368,8 +332,8 @@ class SpatialGrid2D {
   }
   double minX_ = 0, minY_ = 0, cell_ = 1;
   int nx_ = 1, ny_ = 1;
-  std::vector<int> start_;   // nx*ny+1 offsets
-  std::vector<int> ids_;     // ids grouped by cell
+  std::vector<int> start_;
+  std::vector<int> ids_;
   std::vector<double> px_, py_;
 };
 
@@ -385,7 +349,7 @@ void SpatialGrid2D::kNearest(double x, double y, int k, std::vector<int>& out, F
       if (gx < 0 || gx >= nx_) continue;
       for (int gy = cy - r; gy <= cy + r; ++gy) {
         if (gy < 0 || gy >= ny_) continue;
-        if (std::max(std::abs(gx - cx), std::abs(gy - cy)) != r) continue;  // ring only
+        if (std::max(std::abs(gx - cx), std::abs(gy - cy)) != r) continue;
         int c = gx * ny_ + gy;
         for (int i = start_[c]; i < start_[c + 1]; ++i) {
           int id = ids_[i];
@@ -398,7 +362,7 @@ void SpatialGrid2D::kNearest(double x, double y, int k, std::vector<int>& out, F
     if (static_cast<int>(found.size()) >= k) {
       std::nth_element(found.begin(), found.begin() + (k - 1), found.end());
       double kth = found[k - 1].first;
-      double ringLb = r * cell_;  // anything outside ring r is at least this far
+      double ringLb = r * cell_;
       if (ringLb * ringLb >= kth) break;
     }
   }
@@ -406,4 +370,4 @@ void SpatialGrid2D::kNearest(double x, double y, int k, std::vector<int>& out, F
   for (int i = 0; i < static_cast<int>(found.size()) && i < k; ++i) out.push_back(found[i].second);
 }
 
-}  // namespace chronos
+}
